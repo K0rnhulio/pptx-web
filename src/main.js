@@ -1,7 +1,7 @@
 import './styles.css';
 
 import { fetchPresentation, formatBytes, readLocalPresentation } from './source.js';
-import { createViewerUrl } from './url-state.js';
+import { createViewerUrl, hostedFileUrl, slugFromPath } from './url-state.js';
 
 const DOCUMENT_LIST_OPTIONS = {
   windowed: true,
@@ -64,6 +64,7 @@ let searchResults = [];
 let searchIndex = -1;
 let dragDepth = 0;
 let pointerStart = null;
+const hostedSlug = slugFromPath(location.pathname);
 
 wireEvents();
 setViewerEnabled(false);
@@ -149,7 +150,8 @@ async function openRemoteUrl(url) {
   try {
     const source = await fetchPresentation(url, {
       signal: controller.signal,
-      proxyUrl: CORS_PROXY_URL,
+      // Files from this same server never need (or should go through) the proxy.
+      proxyUrl: isSameOrigin(url) ? null : CORS_PROXY_URL,
       onProxyFallback: () => {
         elements.loadingDetail.textContent = 'Direct access blocked; retrying through the CORS proxy...';
         setIndeterminateProgress();
@@ -221,6 +223,8 @@ async function renderPresentation(source, controller) {
 }
 
 function syncViewerUrl(source) {
+  // A hosted /p/<slug> link is already the shareable URL, keep it as it is.
+  if (hostedSlug && source.source === 'url' && source.url.endsWith(hostedFileUrl(hostedSlug))) return;
   const presentationUrl = source.source === 'url' ? source.url : null;
   const nextUrl = createViewerUrl(location.href, presentationUrl);
   history.replaceState(history.state, '', nextUrl.href);
@@ -639,8 +643,20 @@ function loadRenderer() {
 }
 
 function openInitialUrl() {
+  if (hostedSlug) {
+    openRemoteUrl(hostedFileUrl(hostedSlug));
+    return;
+  }
   const value = new URLSearchParams(location.search).get('url');
   if (value) openRemoteUrl(value);
+}
+
+function isSameOrigin(url) {
+  try {
+    return new URL(url, location.href).origin === location.origin;
+  } catch {
+    return false;
+  }
 }
 
 function byId(id) {

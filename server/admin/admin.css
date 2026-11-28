@@ -1,0 +1,115 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f4f6fa;
+  --card: #fff;
+  --text: #182030;
+  --muted: #5d6779;
+  --line: #dde2ea;
+  --accent: #2f5bea;
+  --danger: #c62828;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #10131a;
+    --card: #191d27;
+    --text: #e9edf5;
+    --muted: #9aa4b5;
+    --line: #2b3140;
+    --accent: #7c9bff;
+    --danger: #ff6b6b;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+
+header h1 { margin: 0; font-size: 1.2rem; }
+
+a { color: var(--accent); }
+
+main {
+  max-width: 980px;
+  margin: 24px auto;
+  padding: 0 16px;
+  display: grid;
+  gap: 24px;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px 24px;
+}
+
+.card h2 { margin-top: 0; font-size: 1.05rem; }
+
+form { display: grid; gap: 14px; }
+
+label { display: grid; gap: 6px; font-size: 0.92rem; color: var(--muted); }
+
+label.inline { display: flex; align-items: center; gap: 8px; }
+
+input[type='text'], input[type='file'] {
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+  border-radius: 8px;
+  padding: 9px 16px;
+  background: var(--accent);
+  color: #fff;
+  justify-self: start;
+}
+
+button:disabled { opacity: 0.6; cursor: progress; }
+
+button.small {
+  padding: 4px 10px;
+  font-size: 0.85rem;
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--line);
+}
+
+button.danger { color: var(--danger); }
+
+progress { width: 100%; }
+
+#message.error { color: var(--danger); }
+
+table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+
+th { color: var(--muted); font-weight: 600; }
+
+td.actions { white-space: nowrap; text-align: right; }
+
+td.actions button + button { margin-left: 6px; }
+
+code { font-size: 0.88em; }
