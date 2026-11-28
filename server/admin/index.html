@@ -101,6 +101,19 @@
             <button id="edit-cover-remove" class="small danger" type="button">Remove custom image</button>
           </div>
         </div>
+        <fieldset id="editing" hidden>
+          <legend>Shared editing (ONLYOFFICE)</legend>
+          <p id="editing-info"></p>
+          <div class="editing-link" id="editing-link-row">
+            <input id="editing-link" type="text" readonly />
+            <button id="editing-copy" class="small" type="button">Copy</button>
+            <a id="editing-open" target="_blank" rel="noopener">Open editor</a>
+          </div>
+          <div class="editing-actions">
+            <button id="editing-create" class="small" type="button">Create edit link</button>
+            <button id="editing-revoke" class="small danger" type="button">Turn off edit link</button>
+          </div>
+        </fieldset>
         <p id="edit-message" class="error" role="status"></p>
         <div class="dialog-actions">
           <button id="edit-cancel" class="small" type="button">Cancel</button>

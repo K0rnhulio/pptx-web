@@ -16,12 +16,13 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
-import { timingSafeEqual, randomUUID } from 'node:crypto';
+import { randomBytes, timingSafeEqual, randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
-import { detectImage, extractPptxThumbnail, imageSize, injectMetaTags } from './meta.js';
+import { signJwt, verifyJwt } from './jwt.js';
+import { detectImage, escapeHtml, extractPptxThumbnail, imageSize, injectMetaTags } from './meta.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
@@ -50,6 +51,10 @@ export function createApp(options = {}) {
   const siteName = options.siteName || 'pptx-web';
   const publicUrl = options.publicUrl ? String(options.publicUrl).replace(/\/+$/, '') : '';
   const maxCoverBytes = 5 * 1024 * 1024;
+  // Shared editing with ONLYOFFICE Docs (optional): both must be set.
+  const onlyofficeUrl = options.onlyofficeUrl ? String(options.onlyofficeUrl).replace(/\/+$/, '') : '';
+  const onlyofficeSecret = options.onlyofficeSecret ?? '';
+  const editingEnabled = Boolean(onlyofficeUrl && onlyofficeSecret);
   const metaFile = path.join(dataDir, 'presentations.json');
   const adminUser = options.adminUser ?? 'admin';
   const adminPassword = options.adminPassword ?? '';
@@ -283,6 +288,8 @@ export function createApp(options = {}) {
         originalName: String(url.searchParams.get('name') ?? '').slice(0, 200) || null,
         size,
         cover: existing?.cover ?? null,
+        editToken: existing?.editToken ?? null,
+        docVersion: newDocVersion(),
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       };
@@ -411,6 +418,189 @@ export function createApp(options = {}) {
     send(res, 200, page, { 'Content-Type': MIME_TYPES['.html'], 'Cache-Control': 'no-cache' });
   }
 
+  // ------------------------------------------------------- shared editing
+  // Each presentation can get a secret edit link (/edit/<token>). Whoever has
+  // it can edit the .pptx together with others in ONLYOFFICE. ONLYOFFICE
+  // sends the saved file back to /onlyoffice/callback/<slug>, and the public
+  // /p/<slug> link shows the new version right away.
+
+  async function createEditLink(res, slug) {
+    if (!editingEnabled) return send(res, 400, { error: 'Editing is off. Set ONLYOFFICE_URL and ONLYOFFICE_JWT_SECRET.' });
+    const result = await serial(async () => {
+      const meta = await loadMeta();
+      const entry = meta[slug];
+      if (!entry) return { status: 404, body: { error: 'Presentation not found.' } };
+      // A new link replaces the old one, so the old link stops working.
+      entry.editToken = randomBytes(18).toString('base64url');
+      await saveMeta(meta);
+      return { status: 200, body: { slug, ...entry } };
+    });
+    return send(res, result.status, result.body);
+  }
+
+  async function revokeEditLink(res, slug) {
+    const result = await serial(async () => {
+      const meta = await loadMeta();
+      const entry = meta[slug];
+      if (!entry) return { status: 404, body: { error: 'Presentation not found.' } };
+      entry.editToken = null;
+      await saveMeta(meta);
+      return { status: 200, body: { slug, ...entry } };
+    });
+    return send(res, result.status, result.body);
+  }
+
+  async function findByEditToken(token) {
+    const meta = await loadMeta();
+    for (const [slug, entry] of Object.entries(meta)) {
+      if (entry.editToken && safeEqual(entry.editToken, token)) return { slug, entry };
+    }
+    return null;
+  }
+
+  // ONLYOFFICE caches documents by key, so the key must change whenever the
+  // file changes outside the editor (upload or replace) or after a save.
+  const documentKey = (slug, entry) => `${slug}-${entry.docVersion ?? 'v0'}`.slice(0, 128);
+
+  async function editorPage(req, res, token) {
+    const found = await findByEditToken(token);
+    if (!found) return send(res, 404, 'This edit link does not exist or was revoked.');
+    if (!editingEnabled) return send(res, 503, 'Editing is not configured on this server.');
+    const page = editorHtml({
+      title: found.entry.title,
+      apiUrl: `${onlyofficeUrl}/web-apps/apps/api/documents/api.js`,
+      configUrl: `/edit/${token}/config`,
+      viewUrl: `/p/${found.slug}`,
+    });
+    send(res, 200, page, {
+      'Content-Type': MIME_TYPES['.html'],
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+      'X-Robots-Tag': 'noindex',
+    });
+  }
+
+  async function editorConfig(req, res, url, token) {
+    const found = await findByEditToken(token);
+    if (!found || !editingEnabled) return send(res, 404, { error: 'Not found' });
+    const { slug, entry } = found;
+    const base = baseUrl(req);
+    const name = String(url.searchParams.get('name') ?? '').trim().slice(0, 60) || 'Guest';
+    const userId = String(url.searchParams.get('uid') ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || randomUUID();
+    const lang = String(url.searchParams.get('lang') ?? 'en').replace(/[^A-Za-z-]/g, '').slice(0, 10) || 'en';
+    const config = {
+      document: {
+        fileType: 'pptx',
+        key: documentKey(slug, entry),
+        title: `${entry.title}.pptx`,
+        url: `${base}/files/${slug}?v=${entry.docVersion ?? 'v0'}`,
+        permissions: { edit: true, download: true, print: true, comment: true, chat: true },
+      },
+      documentType: 'slide',
+      editorConfig: {
+        mode: 'edit',
+        lang,
+        callbackUrl: `${base}/onlyoffice/callback/${slug}`,
+        user: { id: userId, name },
+        coEditing: { mode: 'fast', change: true },
+        customization: {
+          forcesave: true,
+          goback: { url: `${base}/p/${slug}`, text: 'Open the public view', blank: false },
+        },
+      },
+    };
+    config.token = signJwt(config, onlyofficeSecret);
+    send(res, 200, config, { 'Cache-Control': 'no-store' });
+  }
+
+  async function onlyofficeCallback(req, res, slug) {
+    const ok = () => send(res, 200, { error: 0 });
+    const fail = (status, message) => {
+      console.warn(`ONLYOFFICE callback for "${slug}": ${message}`);
+      return send(res, status, { error: 1, message });
+    };
+    if (!editingEnabled) return fail(404, 'editing disabled');
+    if (!SLUG_PATTERN.test(slug)) return fail(404, 'bad slug');
+
+    let body;
+    try {
+      body = JSON.parse((await readBody(req, 1024 * 1024)).toString('utf8'));
+    } catch {
+      return fail(400, 'invalid JSON');
+    }
+    // ONLYOFFICE signs the callback with the shared secret: either in the
+    // body ("token") or as "Authorization: Bearer <jwt>" (payload in .payload).
+    let data = body.token ? verifyJwt(body.token, onlyofficeSecret) : null;
+    if (!data) {
+      const header = String(req.headers.authorization ?? '');
+      const verified = header.startsWith('Bearer ') ? verifyJwt(header.slice(7), onlyofficeSecret) : null;
+      data = verified?.payload ?? null;
+    }
+    if (!data) return fail(403, 'invalid token');
+
+    // 2 = all editors closed, save. 6 = force save while editing.
+    if (data.status !== 2 && data.status !== 6) {
+      if (data.status === 3 || data.status === 7) console.warn(`ONLYOFFICE could not save "${slug}" (status ${data.status})`);
+      return ok();
+    }
+
+    const meta = await loadMeta();
+    const entry = meta[slug];
+    if (!entry) return fail(404, 'unknown presentation');
+    if (data.key !== documentKey(slug, entry)) return fail(409, 'stale document key');
+
+    // Only download from the ONLYOFFICE server itself.
+    let source;
+    try {
+      source = new URL(data.url);
+    } catch {
+      return fail(400, 'invalid url');
+    }
+    if (source.origin !== new URL(onlyofficeUrl).origin) return fail(400, 'url not on ONLYOFFICE server');
+
+    const response = await fetch(source, { redirect: 'error' });
+    if (!response.ok || !response.body) return fail(502, `download failed (${response.status})`);
+    const temp = path.join(filesDir, `.save-${randomUUID()}`);
+    let size = 0;
+    let head = Buffer.alloc(0);
+    const guard = new Transform({
+      transform(chunk, _encoding, callback) {
+        size += chunk.length;
+        if (head.length < 4) head = Buffer.concat([head, chunk]).subarray(0, 4);
+        if (size > maxBytes) return callback(new Error('too large'));
+        callback(null, chunk);
+      },
+    });
+    try {
+      await pipeline(response.body, guard, createWriteStream(temp));
+    } catch (error) {
+      await rm(temp, { force: true });
+      return fail(502, `download failed (${error.message})`);
+    }
+    if (!head.equals(ZIP_SIGNATURE)) {
+      await rm(temp, { force: true });
+      return fail(502, 'downloaded file is not a .pptx');
+    }
+
+    const result = await serial(async () => {
+      const latest = await loadMeta();
+      const current = latest[slug];
+      if (!current || documentKey(slug, current) !== data.key) {
+        await rm(temp, { force: true });
+        return false;
+      }
+      await rename(temp, fileFor(slug));
+      current.size = size;
+      current.updatedAt = new Date().toISOString();
+      // After a final save the next editing session needs a new key.
+      if (data.status === 2) current.docVersion = newDocVersion();
+      await refreshEmbeddedCover(slug, current);
+      await saveMeta(latest);
+      return true;
+    });
+    return result ? ok() : fail(409, 'presentation changed meanwhile');
+  }
+
   async function handleAdmin(req, res, url) {
     if (!adminPassword) {
       return send(res, 503, 'Admin panel is disabled. Set the ADMIN_PASSWORD environment variable and restart.');
@@ -419,7 +609,8 @@ export function createApp(options = {}) {
       return send(res, 401, 'Login required', { 'WWW-Authenticate': 'Basic realm="pptx-web admin", charset="UTF-8"' });
     }
 
-    const apiMatch = /^\/admin\/api\/presentations(?:\/([^/]+)(\/cover)?)?$/.exec(url.pathname);
+    if (url.pathname === '/admin/api/settings') return send(res, 200, { editing: editingEnabled });
+    const apiMatch = /^\/admin\/api\/presentations(?:\/([^/]+)(?:(\/cover)|(\/edit-link))?)?$/.exec(url.pathname);
     if (apiMatch) {
       // Basic Auth is sent automatically by the browser, so block requests
       // that come from other websites (CSRF). Our admin page sets this header.
@@ -433,6 +624,9 @@ export function createApp(options = {}) {
       if (slug && apiMatch[2] && req.method === 'PUT') return putCover(req, res, slug);
       if (slug && apiMatch[2] && req.method === 'DELETE') return deleteCover(res, slug);
       if (apiMatch[2]) return send(res, 405, { error: 'Method not allowed.' });
+      if (slug && apiMatch[3] && req.method === 'POST') return createEditLink(res, slug);
+      if (slug && apiMatch[3] && req.method === 'DELETE') return revokeEditLink(res, slug);
+      if (apiMatch[3]) return send(res, 405, { error: 'Method not allowed.' });
       if (slug && req.method === 'PATCH') return update(req, res, slug);
       if (slug && req.method === 'DELETE') return remove(res, slug);
       return send(res, 405, { error: 'Method not allowed.' });
@@ -453,6 +647,14 @@ export function createApp(options = {}) {
 
     if (pathname === '/healthz') return send(res, 200, 'ok');
     if (pathname === '/admin' || pathname.startsWith('/admin/')) return handleAdmin(req, res, url);
+
+    const callbackMatch = /^\/onlyoffice\/callback\/([^/]+)$/.exec(pathname);
+    if (callbackMatch && req.method === 'POST') return onlyofficeCallback(req, res, decodeURIComponent(callbackMatch[1]));
+
+    const editMatch = /^\/edit\/([A-Za-z0-9_-]{16,64})(\/config)?$/.exec(pathname);
+    if (editMatch && (req.method === 'GET' || req.method === 'HEAD')) {
+      return editMatch[2] ? editorConfig(req, res, url, editMatch[1]) : editorPage(req, res, editMatch[1]);
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed');
 
     const fileMatch = /^\/files\/([^/]+?)(?:\.pptx)?$/.exec(pathname);
@@ -489,6 +691,86 @@ export function createApp(options = {}) {
   server.requestTimeout = 30 * 60 * 1000;
 
   return { server, ready };
+}
+
+function newDocVersion() {
+  return `${Date.now().toString(36)}${randomBytes(3).toString('hex')}`;
+}
+
+function editorHtml({ title, apiUrl, configUrl, viewUrl }) {
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="data:," />
+    <title>Edit: ${escapeHtml(title)}</title>
+    <style>
+      html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; background: #f4f6fa; }
+      #editor-wrap { position: fixed; inset: 0; }
+      #name-form { max-width: 360px; margin: 18vh auto; background: #fff; padding: 24px; border-radius: 12px;
+        box-shadow: 0 8px 30px rgb(0 0 0 / 10%); display: grid; gap: 12px; }
+      #name-form h1 { margin: 0; font-size: 1.1rem; }
+      #name-form p { margin: 0; color: #5d6779; font-size: 0.9rem; }
+      #name-form input { font: inherit; padding: 9px 10px; border: 1px solid #dde2ea; border-radius: 8px; }
+      #name-form button { font: inherit; padding: 9px 16px; border: 0; border-radius: 8px; background: #2f5bea; color: #fff; cursor: pointer; }
+      #error { color: #c62828; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <form id="name-form">
+      <h1>${escapeHtml(title)}</h1>
+      <p>Enter your name so the others can see who is editing. Changes are saved automatically.</p>
+      <input id="name" maxlength="60" placeholder="Your name" required autofocus />
+      <button type="submit">Start editing</button>
+      <p><a href="${escapeHtml(viewUrl)}">Only view the presentation</a></p>
+      <p id="error" role="alert"></p>
+    </form>
+    <div id="editor-wrap" hidden><div id="editor"></div></div>
+    <script>
+      const form = document.getElementById('name-form');
+      const nameInput = document.getElementById('name');
+      nameInput.value = localStorage.getItem('pptx-editor-name') || '';
+      let uid = localStorage.getItem('pptx-editor-uid');
+      if (!uid) {
+        // crypto.randomUUID only exists on HTTPS pages, so build the id by hand.
+        uid = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+        localStorage.setItem('pptx-editor-uid', uid);
+      }
+      function loadScript(src) {
+        return new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = src;
+          script.onload = resolve;
+          script.onerror = () => reject(new Error('The editor server could not be reached.'));
+          document.head.append(script);
+        });
+      }
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const name = nameInput.value.trim();
+        localStorage.setItem('pptx-editor-name', name);
+        try {
+          const params = new URLSearchParams({ name, uid, lang: (navigator.language || 'en').slice(0, 2) });
+          const response = await fetch(${JSON.stringify(configUrl)} + '?' + params, { cache: 'no-store' });
+          if (!response.ok) throw new Error('This edit link no longer works.');
+          const config = await response.json();
+          await loadScript(${JSON.stringify(apiUrl)});
+          form.hidden = true;
+          document.getElementById('editor-wrap').hidden = false;
+          config.width = '100%';
+          config.height = '100%';
+          new DocsAPI.DocEditor('editor', config);
+        } catch (error) {
+          document.getElementById('error').textContent = error.message;
+        }
+      });
+    </script>
+  </body>
+</html>
+`;
 }
 
 function safeEqual(a, b) {

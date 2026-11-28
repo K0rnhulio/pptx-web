@@ -177,3 +177,73 @@ test('custom preview image, default image and rename', async (t) => {
   assert.equal(removed.cover, null);
   assert.equal((await request('/covers/renamed')).headers.get('content-type'), 'image/png');
 });
+
+test('shared editing with ONLYOFFICE: edit links, config and save callback', async (t) => {
+  const http = await import('node:http');
+  const { signJwt, verifyJwt } = await import('../server/jwt.js');
+  const secret = 'oo-secret';
+  const edited = Buffer.concat([PPTX, Buffer.from('edited by onlyoffice')]);
+
+  // A fake ONLYOFFICE server that only hosts the "saved" file.
+  const fake = http.createServer((req, res) => res.end(edited));
+  await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
+  t.after(() => fake.close());
+  const onlyofficeUrl = `http://127.0.0.1:${fake.address().port}`;
+
+  const request = await start(t, { onlyofficeUrl, onlyofficeSecret: secret, publicUrl: 'https://slides.example.com' });
+  assert.deepEqual(await (await request('/admin/api/settings', { headers: AUTH })).json(), { editing: true });
+  await upload(request, 'slug=team&title=Team');
+
+  const linked = await (await request('/admin/api/presentations/team/edit-link', { method: 'POST', headers: ADMIN })).json();
+  assert.match(linked.editToken, /^[A-Za-z0-9_-]{24}$/);
+  const page = await request(`/edit/${linked.editToken}`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), new RegExp(`${onlyofficeUrl}/web-apps/apps/api/documents/api.js`));
+  assert.equal((await request('/edit/AAAAAAAAAAAAAAAAAAAAAAAA')).status, 404);
+
+  const config = await (await request(`/edit/${linked.editToken}/config?name=Ana&uid=u1`)).json();
+  assert.equal(config.documentType, 'slide');
+  assert.equal(config.editorConfig.user.name, 'Ana');
+  assert.equal(config.editorConfig.callbackUrl, 'https://slides.example.com/onlyoffice/callback/team');
+  const signed = verifyJwt(config.token, secret);
+  assert.equal(signed.document.key, config.document.key);
+  assert.equal(verifyJwt(config.token, 'wrong'), null);
+
+  const callback = (payload, tokenSecret = secret) =>
+    request('/onlyoffice/callback/team', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: signJwt(payload, tokenSecret) }),
+    });
+  const key = config.document.key;
+
+  assert.equal((await callback({ key, status: 2, url: `${onlyofficeUrl}/f.pptx` }, 'forged')).status, 403);
+  assert.equal((await callback({ key, status: 2, url: 'https://evil.example.com/f.pptx' })).status, 400);
+  assert.equal((await callback({ key: 'team-old', status: 2, url: `${onlyofficeUrl}/f.pptx` })).status, 409);
+  assert.deepEqual(await (await callback({ key, status: 1 })).json(), { error: 0 });
+
+  // Header style token (ONLYOFFICE puts the body under "payload").
+  const viaHeader = await request('/onlyoffice/callback/team', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${signJwt({ payload: { key, status: 6, url: `${onlyofficeUrl}/f.pptx` } }, secret)}` },
+    body: '{}',
+  });
+  assert.deepEqual(await viaHeader.json(), { error: 0 });
+  assert.deepEqual(Buffer.from(await (await request('/files/team')).arrayBuffer()), edited);
+
+  // Final save: the document key changes for the next editing session.
+  assert.deepEqual(await (await callback({ key, status: 2, url: `${onlyofficeUrl}/f.pptx` })).json(), { error: 0 });
+  const next = await (await request(`/edit/${linked.editToken}/config`)).json();
+  assert.notEqual(next.document.key, key);
+
+  await request('/admin/api/presentations/team/edit-link', { method: 'DELETE', headers: ADMIN });
+  assert.equal((await request(`/edit/${linked.editToken}`)).status, 404);
+});
+
+test('editing is off without ONLYOFFICE settings', async (t) => {
+  const request = await start(t);
+  await upload(request, 'slug=x');
+  assert.deepEqual(await (await request('/admin/api/settings', { headers: AUTH })).json(), { editing: false });
+  assert.equal((await request('/admin/api/presentations/x/edit-link', { method: 'POST', headers: ADMIN })).status, 400);
+  assert.equal((await request('/onlyoffice/callback/x', { method: 'POST', body: '{}' })).status, 404);
+});

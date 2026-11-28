@@ -243,6 +243,10 @@ they give you:
 - **Social media previews**: every `/p/<slug>` page has its own title,
   description and preview image (Open Graph and Twitter Card tags), so links
   look good on WhatsApp, LinkedIn, Facebook, X, Slack and similar.
+- **Shared editing** (optional, with [ONLYOFFICE Docs](https://www.onlyoffice.com/docs-community)):
+  create a secret edit link per presentation. Everyone with it edits together
+  in the browser, like Google Slides, and saved changes appear on the public
+  `/p/<slug>` link automatically.
 - Files are stored in `/data` inside the container, so they survive restarts
   and redeploys as long as `/data` is a persistent volume.
 
@@ -266,6 +270,8 @@ they give you:
    | `ADMIN_USER` | `admin` | Optional, default `admin`. |
    | `MAX_UPLOAD_MB` | `200` | Optional upload limit in MB. |
    | `SITE_NAME` | `My Slides` | Optional name shown in link previews (`og:site_name`). |
+   | `ONLYOFFICE_URL` | `https://office.example.com` | Optional, for shared editing. See below. |
+   | `ONLYOFFICE_JWT_SECRET` | same as ONLYOFFICE's `JWT_SECRET` | Optional, for shared editing. |
    | `PUBLIC_URL` | `https://slides.example.com` | Optional. Address used in link previews. Without it, the address the visitor used is taken from the proxy headers, which works on Coolify. |
 
 6. Under **Persistent Storage**, click **+ Add** and create a **Volume** with
@@ -293,6 +299,40 @@ Social networks cache previews. After changing the image or text, use the
 [Facebook Sharing Debugger](https://developers.facebook.com/tools/debug/) or
 [LinkedIn Post Inspector](https://www.linkedin.com/post-inspector/) to refresh
 the preview of a link that was already shared.
+
+### Shared editing with ONLYOFFICE
+
+ONLYOFFICE Docs is a separate app that shows a PowerPoint-like editor in the
+browser. pptx-web gives it the file and gets the edited file back.
+
+1. In Coolify, choose **+ New > Docker Image** and enter
+   `onlyoffice/documentserver:latest`.
+2. **Ports Exposes**: `80`. **Domain**: for example `https://office.example.com`
+   (its own subdomain, DNS like the first one).
+3. **Environment Variables**: `JWT_SECRET` = a long random text (at least 32
+   characters). Keep it, you need it again in step 5.
+4. **Persistent Storage** (recommended): volumes for `/var/www/onlyoffice/Data`
+   and `/var/lib/onlyoffice`. Deploy and wait 1–2 minutes until
+   `https://office.example.com/healthcheck` shows `true`.
+5. In the **pptx-web** app add `ONLYOFFICE_URL=https://office.example.com` and
+   `ONLYOFFICE_JWT_SECRET=` the same secret, then redeploy.
+6. In `/admin`, click **Edit** on a presentation and **Create edit link**.
+   Share that link only with people who may edit. **New link** makes the old
+   one stop working, **Turn off edit link** disables editing.
+
+How saving works: changes are saved inside ONLYOFFICE immediately. About 10
+seconds after the last person closes the editor, ONLYOFFICE sends the new
+`.pptx` to pptx-web, which replaces the file. The **Save** button in the
+editor saves to pptx-web right away.
+
+Notes:
+
+- ONLYOFFICE needs about 2–4 GB of RAM. The free Community Edition allows up
+  to 20 people editing at the same time.
+- ONLYOFFICE downloads the file from pptx-web through its public address, so
+  both domains must be reachable from the server itself.
+- Uploading a new file with **Replace** while someone is editing ends their
+  session: they have to reload the edit link.
 
 ### Run the server locally
 
@@ -328,6 +368,7 @@ Coolify's volume backup or by copying the folder on the host.
 |   |-- admin/            (admin panel: index.html, admin.js, admin.css)
 |   |-- app.js            (routes, uploads, storage)
 |   |-- index.js          (entry point, reads environment variables)
+|   |-- jwt.js            (signed tokens for ONLYOFFICE)
 |   |-- meta.js           (social media tags, .pptx thumbnail, image checks)
 |   `-- public/og-default.png
 |-- src/
