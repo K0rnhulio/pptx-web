@@ -34,6 +34,9 @@ const { server, ready } = createApp({
   // the same JWT secret that ONLYOFFICE uses (its JWT_SECRET).
   onlyofficeUrl: process.env.ONLYOFFICE_URL || '',
   onlyofficeSecret: process.env.ONLYOFFICE_JWT_SECRET || '',
+  // Optional, for docker-compose: direct container-to-container addresses.
+  onlyofficeAppUrl: process.env.ONLYOFFICE_APP_URL || '',
+  onlyofficeInternalUrl: process.env.ONLYOFFICE_INTERNAL_URL || '',
 });
 
 await ready();

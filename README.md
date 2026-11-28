@@ -278,6 +278,7 @@ they give you:
    | `SITE_NAME` | `My Slides` | Optional name shown in link previews (`og:site_name`). |
    | `ONLYOFFICE_URL` | `https://office.example.com` | Optional, for shared editing. See below. |
    | `ONLYOFFICE_JWT_SECRET` | same as ONLYOFFICE's `JWT_SECRET` | Optional, for shared editing. |
+   | `ONLYOFFICE_APP_URL` / `ONLYOFFICE_INTERNAL_URL` | `http://pptx-web:3000` / `http://onlyoffice` | Optional direct container addresses; set by `docker-compose.yml`. |
    | `PUBLIC_URL` | `https://slides.example.com` | Optional. Address used in link previews. Without it, the address the visitor used is taken from the proxy headers, which works on Coolify. |
 
 6. Under **Persistent Storage**, click **+ Add** and create a **Volume** with
@@ -318,10 +319,37 @@ If you upload only one, it is used everywhere. Max 10 MB each, JPG, PNG or
 WebP. Without a separate social media preview image, the desktop cover is also
 used as the link preview.
 
+### Easiest: pptx-web and ONLYOFFICE together (Docker Compose)
+
+[`docker-compose.yml`](./docker-compose.yml) starts both apps in one Coolify
+resource. Coolify generates the shared secret for you, and the two containers
+talk to each other directly (no detour through the internet or Cloudflare).
+
+1. Coolify: **+ New > Public Repository**, URL
+   `https://github.com/K0rnhulio/pptx-web`, branch `main`.
+2. **Build Pack: Docker Compose** (file `docker-compose.yml`).
+3. Domains for the two services:
+   - **pptx-web**: `http://slides.example.com:3000` (the `:3000` tells
+     Coolify the app's port; visitors don't see it)
+   - **onlyoffice**: `http://office.example.com`
+4. Environment variables:
+   - `ADMIN_PASSWORD`: your admin password
+   - `PUBLIC_URL`: `https://slides.example.com`
+   - `ONLYOFFICE_URL`: `https://office.example.com`
+   - `SERVICE_PASSWORD_64_ONLYOFFICE` is filled in by Coolify automatically.
+5. **Deploy**. The first start of ONLYOFFICE takes 1–2 minutes.
+
+Behind a **Cloudflare Tunnel**, use `http://` domains in Coolify as above
+(Cloudflare adds https) and add one Published application route per domain
+(`slides` and `office`, both to `http://localhost:80`). The free Cloudflare
+plan limits uploads to 100 MB per file.
+
 ### Shared editing with ONLYOFFICE
 
 ONLYOFFICE Docs is a separate app that shows a PowerPoint-like editor in the
-browser. pptx-web gives it the file and gets the edited file back.
+browser. pptx-web gives it the file and gets the edited file back. With the
+Docker Compose setup above it is already included. To run ONLYOFFICE as a
+separate Coolify app instead:
 
 1. In Coolify, choose **+ New > Docker Image** and enter
    `onlyoffice/documentserver:latest`.
@@ -376,6 +404,7 @@ Coolify's volume backup or by copying the folder on the host.
 |-- .dockerignore
 |-- .gitignore
 |-- Dockerfile
+|-- docker-compose.yml   (pptx-web + ONLYOFFICE in one stack)
 |-- LICENSE
 |-- README.md
 |-- index.html

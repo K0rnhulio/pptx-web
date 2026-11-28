@@ -1,0 +1,55 @@
+# pptx-web + ONLYOFFICE Docs in one stack (for Coolify "Docker Compose").
+#
+# Coolify fills in SERVICE_PASSWORD_64_ONLYOFFICE with a random 64-character
+# secret the first time you deploy, and uses it for both apps.
+# In Coolify you only set the domains of the two services and ADMIN_PASSWORD.
+
+services:
+  pptx-web:
+    build: .
+    restart: unless-stopped
+    environment:
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD}
+      SITE_NAME: ${SITE_NAME:-pptx-web}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-200}
+      # Public addresses, e.g. https://slides.candora.dev and https://office.candora.dev
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      ONLYOFFICE_URL: ${ONLYOFFICE_URL:-}
+      ONLYOFFICE_JWT_SECRET: ${SERVICE_PASSWORD_64_ONLYOFFICE:-}
+      # The two containers talk to each other directly, not via the internet.
+      ONLYOFFICE_APP_URL: http://pptx-web:3000
+      ONLYOFFICE_INTERNAL_URL: http://onlyoffice
+    volumes:
+      - pptx-data:/data
+    expose:
+      - "3000"
+    depends_on:
+      - onlyoffice
+
+  onlyoffice:
+    image: onlyoffice/documentserver:latest
+    restart: unless-stopped
+    environment:
+      JWT_ENABLED: "true"
+      JWT_SECRET: ${SERVICE_PASSWORD_64_ONLYOFFICE:-}
+      # Allow downloads from the pptx-web container (a private address).
+      ALLOW_PRIVATE_IP_ADDRESS: "true"
+    volumes:
+      - onlyoffice-data:/var/www/onlyoffice/Data
+      - onlyoffice-lib:/var/lib/onlyoffice
+      - onlyoffice-logs:/var/log/onlyoffice
+    expose:
+      - "80"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1/healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+volumes:
+  pptx-data:
+  onlyoffice-data:
+  onlyoffice-lib:
+  onlyoffice-logs:
