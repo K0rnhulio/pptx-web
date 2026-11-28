@@ -162,6 +162,50 @@ function fillCover(item) {
   $('edit-cover-remove').hidden = item.cover?.source !== 'custom';
 }
 
+let editingEnabled = false;
+api(`${location.origin}/admin/api/settings`)
+  .then((settings) => {
+    editingEnabled = Boolean(settings.editing);
+  })
+  .catch(() => {});
+
+function fillEditing(item) {
+  $('editing').hidden = !editingEnabled;
+  if (!editingEnabled) return;
+  const link = item.editToken ? `${location.origin}/edit/${item.editToken}` : '';
+  $('editing-info').textContent = link
+    ? 'Everyone with this link can edit the presentation. Saved changes appear on the public link automatically.'
+    : 'No edit link yet. Create one to let others edit this presentation together in the browser.';
+  $('editing-link-row').hidden = !link;
+  $('editing-link').value = link;
+  $('editing-open').href = link || '#';
+  $('editing-create').textContent = link ? 'New link (old one stops working)' : 'Create edit link';
+  $('editing-revoke').hidden = !link;
+}
+
+async function editLinkAction(method) {
+  try {
+    editing = await api(`${API}/${encodeURIComponent(editing.slug)}/edit-link`, { method });
+    fillEditing(editing);
+    loadList();
+  } catch (error) {
+    editMessage.textContent = error.message;
+  }
+}
+
+$('editing-create').addEventListener('click', () => {
+  if (editing.editToken && !confirm('Create a new link? The current edit link will stop working.')) return;
+  editLinkAction('POST');
+});
+$('editing-revoke').addEventListener('click', () => {
+  if (confirm('Turn off the edit link? Nobody can open the editor with it anymore.')) editLinkAction('DELETE');
+});
+$('editing-copy').addEventListener('click', async (event) => {
+  await navigator.clipboard.writeText($('editing-link').value);
+  event.target.textContent = 'Copied!';
+  setTimeout(() => (event.target.textContent = 'Copy'), 1500);
+});
+
 function openEdit(item) {
   editing = item;
   $('edit-title').value = item.title;
@@ -170,6 +214,7 @@ function openEdit(item) {
   $('edit-cover').value = '';
   editMessage.textContent = '';
   fillCover(item);
+  fillEditing(item);
   dialog.showModal();
 }
 

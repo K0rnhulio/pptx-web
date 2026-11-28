@@ -30,6 +30,10 @@ const { server, ready } = createApp({
   // address is taken from the request (works behind Coolify's proxy).
   siteName: process.env.SITE_NAME || 'pptx-web',
   publicUrl: process.env.PUBLIC_URL || '',
+  // Shared editing (optional): address of your ONLYOFFICE Docs server and
+  // the same JWT secret that ONLYOFFICE uses (its JWT_SECRET).
+  onlyofficeUrl: process.env.ONLYOFFICE_URL || '',
+  onlyofficeSecret: process.env.ONLYOFFICE_JWT_SECRET || '',
 });
 
 await ready();
