@@ -37,6 +37,15 @@
               placeholder="quarterly-review"
               autocomplete="off" />
           </label>
+          <label>
+            Description for social media (optional, max 300 characters)
+            <textarea id="description" maxlength="300" rows="2" placeholder="What is this presentation about?"></textarea>
+          </label>
+          <label>
+            Preview image for social media (optional, JPG/PNG/WebP, best 1200 × 630)
+            <input id="cover" type="file" accept="image/jpeg,image/png,image/webp" />
+            <small>Without one, the preview picture saved inside the .pptx is used.</small>
+          </label>
           <label class="inline">
             <input id="replace" type="checkbox" />
             Replace the file if this slug already exists (the link stays the same)
@@ -53,6 +62,7 @@
         <table id="table" hidden>
           <thead>
             <tr>
+              <th>Preview</th>
               <th>Title</th>
               <th>Link</th>
               <th>Size</th>
@@ -64,6 +74,40 @@
         </table>
       </section>
     </main>
+
+    <dialog id="edit-dialog">
+      <form id="edit-form" method="dialog">
+        <h2>Edit presentation</h2>
+        <label>
+          Title
+          <input id="edit-title" type="text" maxlength="200" required />
+        </label>
+        <label>
+          <span>Slug (changing it breaks the old link!)</span>
+          <input id="edit-slug" type="text" maxlength="64" required autocomplete="off" />
+        </label>
+        <label>
+          Description for social media
+          <textarea id="edit-description" maxlength="300" rows="3"></textarea>
+        </label>
+        <div class="cover-edit">
+          <img id="edit-cover-preview" alt="Current preview image" />
+          <div>
+            <p id="edit-cover-info"></p>
+            <label>
+              New preview image (JPG/PNG/WebP, best 1200 × 630)
+              <input id="edit-cover" type="file" accept="image/jpeg,image/png,image/webp" />
+            </label>
+            <button id="edit-cover-remove" class="small danger" type="button">Remove custom image</button>
+          </div>
+        </div>
+        <p id="edit-message" class="error" role="status"></p>
+        <div class="dialog-actions">
+          <button id="edit-cancel" class="small" type="button">Cancel</button>
+          <button id="edit-save" type="submit">Save</button>
+        </div>
+      </form>
+    </dialog>
 
     <script type="module" src="/admin/admin.js"></script>
   </body>

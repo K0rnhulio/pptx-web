@@ -240,6 +240,9 @@ they give you:
 - **Public links** at `/p/<slug>`: anyone with the link sees the presentation
   in the viewer, no login needed.
 - **Raw files** at `/files/<slug>` (add `?download=1` to download).
+- **Social media previews**: every `/p/<slug>` page has its own title,
+  description and preview image (Open Graph and Twitter Card tags), so links
+  look good on WhatsApp, LinkedIn, Facebook, X, Slack and similar.
 - Files are stored in `/data` inside the container, so they survive restarts
   and redeploys as long as `/data` is a persistent volume.
 
@@ -262,6 +265,8 @@ they give you:
    | `ADMIN_PASSWORD` | a long random password | Required. Without it `/admin` stays disabled. |
    | `ADMIN_USER` | `admin` | Optional, default `admin`. |
    | `MAX_UPLOAD_MB` | `200` | Optional upload limit in MB. |
+   | `SITE_NAME` | `My Slides` | Optional name shown in link previews (`og:site_name`). |
+   | `PUBLIC_URL` | `https://slides.example.com` | Optional. Address used in link previews. Without it, the address the visitor used is taken from the proxy headers, which works on Coolify. |
 
 6. Under **Persistent Storage**, click **+ Add** and create a **Volume** with
    name `pptx-data` and destination path `/data`. **Do this before the first
@@ -273,6 +278,21 @@ If you use Cloudflare in front of Coolify, note that the free Cloudflare plan
 limits a single upload to 100 MB. Larger decks must be uploaded through a
 domain that does not go through the Cloudflare proxy, or `MAX_UPLOAD_MB`
 should be kept below 100.
+
+### Social media previews
+
+For each presentation the admin panel lets you set:
+
+- **Title**: used as page title and preview headline.
+- **Description**: the short text under the headline (max 300 characters).
+- **Preview image**: upload a JPG, PNG or WebP, ideally 1200 × 630 pixels.
+  Without one, the small preview picture PowerPoint saves inside every
+  `.pptx` is used, and without that a default image.
+
+Social networks cache previews. After changing the image or text, use the
+[Facebook Sharing Debugger](https://developers.facebook.com/tools/debug/) or
+[LinkedIn Post Inspector](https://www.linkedin.com/post-inspector/) to refresh
+the preview of a link that was already shared.
 
 ### Run the server locally
 
@@ -286,8 +306,8 @@ Then open <http://localhost:3000/admin> (user `admin`, password `secret`).
 
 ### Backups
 
-Everything lives in the `/data` volume: `presentations.json` (titles and
-slugs) and `files/<slug>.pptx`. Back up that volume, for example with
+Everything lives in the `/data` volume: `presentations.json` (titles,
+descriptions and slugs), `files/<slug>.pptx` and `covers/<slug>.*`. Back up that volume, for example with
 Coolify's volume backup or by copying the folder on the host.
 
 ## Project structure
@@ -307,7 +327,9 @@ Coolify's volume backup or by copying the folder on the host.
 |-- server/
 |   |-- admin/            (admin panel: index.html, admin.js, admin.css)
 |   |-- app.js            (routes, uploads, storage)
-|   `-- index.js          (entry point, reads environment variables)
+|   |-- index.js          (entry point, reads environment variables)
+|   |-- meta.js           (social media tags, .pptx thumbnail, image checks)
+|   `-- public/og-default.png
 |-- src/
 |   |-- main.js
 |   |-- source.js

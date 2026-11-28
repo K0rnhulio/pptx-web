@@ -21,6 +21,8 @@ import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
+import { detectImage, extractPptxThumbnail, imageSize, injectMetaTags } from './meta.js';
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
@@ -43,6 +45,11 @@ export function createApp(options = {}) {
   const adminDir = path.resolve(options.adminDir ?? path.join(HERE, 'admin'));
   const dataDir = path.resolve(options.dataDir ?? '/data');
   const filesDir = path.join(dataDir, 'files');
+  const coversDir = path.join(dataDir, 'covers');
+  const publicDir = path.resolve(options.publicDir ?? path.join(HERE, 'public'));
+  const siteName = options.siteName || 'pptx-web';
+  const publicUrl = options.publicUrl ? String(options.publicUrl).replace(/\/+$/, '') : '';
+  const maxCoverBytes = 5 * 1024 * 1024;
   const metaFile = path.join(dataDir, 'presentations.json');
   const adminUser = options.adminUser ?? 'admin';
   const adminPassword = options.adminPassword ?? '';
@@ -59,6 +66,7 @@ export function createApp(options = {}) {
 
   async function ready() {
     await mkdir(filesDir, { recursive: true });
+    await mkdir(coversDir, { recursive: true });
   }
 
   async function loadMeta() {
@@ -77,6 +85,46 @@ export function createApp(options = {}) {
   }
 
   const fileFor = (slug) => path.join(filesDir, `${slug}.pptx`);
+  const coverFor = (slug, ext) => path.join(coversDir, `${slug}.${ext}`);
+
+  // ----------------------------------------------------------- cover images
+  // Every presentation can have a preview picture for social media. By
+  // default it is the thumbnail PowerPoint stores inside the .pptx; the admin
+  // can upload a better one (recommended: 1200 x 630 pixels).
+
+  async function setCover(slug, entry, buffer, type, source) {
+    await removeCoverFile(slug, entry);
+    await writeFile(coverFor(slug, type.ext), buffer);
+    const size = imageSize(buffer);
+    entry.cover = {
+      source,
+      ext: type.ext,
+      mime: type.mime,
+      width: size?.width ?? null,
+      height: size?.height ?? null,
+      version: Date.now().toString(36),
+    };
+  }
+
+  async function removeCoverFile(slug, entry) {
+    if (entry.cover) await rm(coverFor(slug, entry.cover.ext), { force: true });
+    entry.cover = null;
+  }
+
+  async function refreshEmbeddedCover(slug, entry) {
+    if (entry.cover?.source === 'custom') return;
+    const thumbnail = await extractPptxThumbnail(fileFor(slug));
+    if (thumbnail) await setCover(slug, entry, thumbnail.buffer, thumbnail.type, 'embedded');
+    else await removeCoverFile(slug, entry);
+  }
+
+  function baseUrl(req) {
+    if (publicUrl) return publicUrl;
+    // Coolify's proxy (Traefik/Caddy) tells us the public scheme and host.
+    const proto = String(req.headers['x-forwarded-proto'] ?? 'http').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? 'localhost').split(',')[0].trim();
+    return `${proto === 'https' ? 'https' : 'http'}://${host}`;
+  }
 
   // ---------------------------------------------------------------- helpers
 
@@ -226,13 +274,20 @@ export function createApp(options = {}) {
       }
       await rename(temp, fileFor(slug));
       const now = new Date().toISOString();
-      meta[slug] = {
+      const description = url.searchParams.has('description')
+        ? String(url.searchParams.get('description')).trim().slice(0, 300)
+        : (existing?.description ?? '');
+      const entry = {
         title,
+        description,
         originalName: String(url.searchParams.get('name') ?? '').slice(0, 200) || null,
         size,
+        cover: existing?.cover ?? null,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       };
+      await refreshEmbeddedCover(slug, entry);
+      meta[slug] = entry;
       await saveMeta(meta);
       return { status: existing ? 200 : 201, body: { slug, ...meta[slug] } };
     });
@@ -251,8 +306,10 @@ export function createApp(options = {}) {
       }
       const entry = { ...meta[slug], updatedAt: new Date().toISOString() };
       if (typeof body.title === 'string' && body.title.trim()) entry.title = body.title.trim().slice(0, 200);
+      if (typeof body.description === 'string') entry.description = body.description.trim().slice(0, 300);
       if (nextSlug !== slug) {
         await rename(fileFor(slug), fileFor(nextSlug));
+        if (entry.cover) await rename(coverFor(slug, entry.cover.ext), coverFor(nextSlug, entry.cover.ext));
         delete meta[slug];
       }
       meta[nextSlug] = entry;
@@ -266,12 +323,92 @@ export function createApp(options = {}) {
     const result = await serial(async () => {
       const meta = await loadMeta();
       if (!meta[slug]) return { status: 404, body: { error: 'Presentation not found.' } };
+      const entry = meta[slug];
       delete meta[slug];
       await saveMeta(meta);
       await rm(fileFor(slug), { force: true });
+      await removeCoverFile(slug, entry);
       return { status: 200, body: { ok: true } };
     });
     return send(res, result.status, result.body);
+  }
+
+  async function putCover(req, res, slug) {
+    let buffer;
+    try {
+      buffer = await readBody(req, maxCoverBytes);
+    } catch {
+      return send(res, 413, { error: 'The image is larger than 5 MB.' }, { Connection: 'close' });
+    }
+    const type = detectImage(buffer);
+    if (!type) return send(res, 400, { error: 'Use a JPG, PNG or WebP image.' });
+    const result = await serial(async () => {
+      const meta = await loadMeta();
+      const entry = meta[slug];
+      if (!entry) return { status: 404, body: { error: 'Presentation not found.' } };
+      await setCover(slug, entry, buffer, type, 'custom');
+      entry.updatedAt = new Date().toISOString();
+      await saveMeta(meta);
+      return { status: 200, body: { slug, ...entry } };
+    });
+    return send(res, result.status, result.body);
+  }
+
+  async function deleteCover(res, slug) {
+    const result = await serial(async () => {
+      const meta = await loadMeta();
+      const entry = meta[slug];
+      if (!entry) return { status: 404, body: { error: 'Presentation not found.' } };
+      // Go back to the picture stored inside the .pptx, if there is one.
+      await removeCoverFile(slug, entry);
+      await refreshEmbeddedCover(slug, entry);
+      entry.updatedAt = new Date().toISOString();
+      await saveMeta(meta);
+      return { status: 200, body: { slug, ...entry } };
+    });
+    return send(res, result.status, result.body);
+  }
+
+  async function serveCover(req, res, slug) {
+    const entry = SLUG_PATTERN.test(slug) ? (await loadMeta())[slug] : null;
+    if (!entry?.cover) {
+      const fallback = path.join(publicDir, 'og-default.png');
+      if (await sendStatic(req, res, fallback)) return;
+      return send(res, 404, 'Not found');
+    }
+    const filePath = coverFor(slug, entry.cover.ext);
+    let info;
+    try {
+      info = await stat(filePath);
+    } catch {
+      return send(res, 404, 'Not found');
+    }
+    res.writeHead(200, {
+      'Content-Type': entry.cover.mime,
+      'Content-Length': info.size,
+      'Cache-Control': 'public, max-age=300',
+      'Access-Control-Allow-Origin': '*',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    if (req.method === 'HEAD') return res.end();
+    await pipeline(createReadStream(filePath), res);
+  }
+
+  async function servePresentationPage(req, res, slug, entry) {
+    const html = await readFile(path.join(distDir, 'index.html'), 'utf8');
+    const base = baseUrl(req);
+    const cover = entry.cover;
+    const page = injectMetaTags(html, {
+      siteName,
+      title: entry.title,
+      description: entry.description,
+      url: `${base}/p/${slug}`,
+      image: cover ? `${base}/covers/${slug}?v=${cover.version}` : `${base}/og-default.png`,
+      imageType: cover ? cover.mime : 'image/png',
+      imageWidth: cover ? cover.width : 1200,
+      imageHeight: cover ? cover.height : 630,
+    });
+    send(res, 200, page, { 'Content-Type': MIME_TYPES['.html'], 'Cache-Control': 'no-cache' });
   }
 
   async function handleAdmin(req, res, url) {
@@ -282,7 +419,7 @@ export function createApp(options = {}) {
       return send(res, 401, 'Login required', { 'WWW-Authenticate': 'Basic realm="pptx-web admin", charset="UTF-8"' });
     }
 
-    const apiMatch = /^\/admin\/api\/presentations(?:\/([^/]+))?$/.exec(url.pathname);
+    const apiMatch = /^\/admin\/api\/presentations(?:\/([^/]+)(\/cover)?)?$/.exec(url.pathname);
     if (apiMatch) {
       // Basic Auth is sent automatically by the browser, so block requests
       // that come from other websites (CSRF). Our admin page sets this header.
@@ -293,6 +430,9 @@ export function createApp(options = {}) {
       if (!slug && req.method === 'GET') return send(res, 200, await listPresentations());
       if (!slug && req.method === 'POST') return upload(req, res, url);
       if (slug && !SLUG_PATTERN.test(slug)) return send(res, 404, { error: 'Presentation not found.' });
+      if (slug && apiMatch[2] && req.method === 'PUT') return putCover(req, res, slug);
+      if (slug && apiMatch[2] && req.method === 'DELETE') return deleteCover(res, slug);
+      if (apiMatch[2]) return send(res, 405, { error: 'Method not allowed.' });
       if (slug && req.method === 'PATCH') return update(req, res, slug);
       if (slug && req.method === 'DELETE') return remove(res, slug);
       return send(res, 405, { error: 'Method not allowed.' });
@@ -323,9 +463,13 @@ export function createApp(options = {}) {
       const slug = decodeURIComponent(viewerMatch[1]);
       const known = SLUG_PATTERN.test(slug) && (await loadMeta())[slug];
       if (!known) return send(res, 404, 'Presentation not found');
-      await sendStatic(req, res, path.join(distDir, 'index.html'));
-      return;
+      return servePresentationPage(req, res, slug, known);
     }
+
+    const coverMatch = /^\/covers\/([^/]+)$/.exec(pathname);
+    if (coverMatch) return serveCover(req, res, decodeURIComponent(coverMatch[1]));
+
+    if (pathname === '/og-default.png' && (await sendStatic(req, res, path.join(publicDir, 'og-default.png')))) return;
 
     const filePath = safeJoin(distDir, pathname === '/' ? 'index.html' : decodeURIComponent(pathname));
     if (filePath && (await sendStatic(req, res, filePath, { cache: pathname.startsWith('/assets/') }))) return;
@@ -351,6 +495,17 @@ function safeEqual(a, b) {
   const left = Buffer.from(String(a));
   const right = Buffer.from(String(b));
   return left.length === right.length && timingSafeEqual(left, right);
+}
+
+async function readBody(req, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new Error('Body too large');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
 async function readJson(req) {

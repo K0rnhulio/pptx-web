@@ -113,3 +113,67 @@ test('renames and deletes presentations', async (t) => {
   assert.equal(deleted.status, 200);
   assert.equal((await request('/files/new-name')).status, 404);
 });
+
+const FIXTURE = new URL('./fixtures/chapter-1-v9.0.pptx', import.meta.url);
+// Smallest valid PNG header with a 1200 x 630 size (enough for type + size detection).
+const PNG = Buffer.concat([
+  Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'),
+  Buffer.from([0, 0, 0x04, 0xb0, 0, 0, 0x02, 0x76]),
+  Buffer.alloc(16),
+]);
+
+test('uses the thumbnail inside the .pptx as social media preview', async (t) => {
+  const { readFile } = await import('node:fs/promises');
+  const request = await start(t);
+  const deck = await readFile(FIXTURE);
+  const created = await (await upload(request, 'slug=net&title=Networking%20%26%20%22More%22&description=Chapter%201', deck)).json();
+  assert.equal(created.cover.source, 'embedded');
+  assert.equal(created.cover.mime, 'image/jpeg');
+  assert.ok(created.cover.width > 0);
+
+  const page = await (
+    await request('/p/net', { headers: { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': 'slides.example.com' } })
+  ).text();
+  assert.match(page, /<title>Networking &amp; &quot;More&quot;<\/title>/);
+  assert.match(page, /<meta property="og:url" content="https:\/\/slides\.example\.com\/p\/net" \/>/);
+  assert.match(page, /<meta property="og:image" content="https:\/\/slides\.example\.com\/covers\/net\?v=/);
+  assert.match(page, /<meta property="og:description" content="Chapter 1" \/>/);
+  assert.match(page, /<meta name="twitter:card" content="summary" \/>/);
+  assert.equal((page.match(/name="description"/g) ?? []).length, 1);
+
+  const cover = await request('/covers/net');
+  assert.equal(cover.status, 200);
+  assert.equal(cover.headers.get('content-type'), 'image/jpeg');
+});
+
+test('custom preview image, default image and rename', async (t) => {
+  const request = await start(t, { publicUrl: 'https://slides.example.com/', siteName: 'My Slides' });
+  await upload(request, 'slug=plain');
+
+  // No thumbnail in the file: the default picture is used.
+  let page = await (await request('/p/plain')).text();
+  assert.match(page, /og:image" content="https:\/\/slides\.example\.com\/og-default\.png"/);
+  assert.match(page, /og:site_name" content="My Slides"/);
+  assert.match(page, /twitter:card" content="summary_large_image"/);
+
+  const coverPath = '/admin/api/presentations/plain/cover';
+  assert.equal((await request(coverPath, { method: 'PUT', headers: ADMIN, body: Buffer.from('nope') })).status, 400);
+  const withCover = await (await request(coverPath, { method: 'PUT', headers: ADMIN, body: PNG })).json();
+  assert.deepEqual([withCover.cover.source, withCover.cover.width, withCover.cover.height], ['custom', 1200, 630]);
+  page = await (await request('/p/plain')).text();
+  assert.match(page, /og:image" content="https:\/\/slides\.example\.com\/covers\/plain\?v=/);
+  assert.match(page, /og:image:width" content="1200"/);
+
+  const renamed = await request('/admin/api/presentations/plain', {
+    method: 'PATCH',
+    headers: { ...ADMIN, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ slug: 'renamed', description: 'Now with text' }),
+  });
+  assert.equal((await renamed.json()).description, 'Now with text');
+  const moved = await request('/covers/renamed');
+  assert.equal(moved.headers.get('content-type'), 'image/png');
+
+  const removed = await (await request('/admin/api/presentations/renamed/cover', { method: 'DELETE', headers: ADMIN })).json();
+  assert.equal(removed.cover, null);
+  assert.equal((await request('/covers/renamed')).headers.get('content-type'), 'image/png');
+});
