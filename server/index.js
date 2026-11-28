@@ -26,6 +26,10 @@ const { server, ready } = createApp({
   adminUser: process.env.ADMIN_USER || 'admin',
   adminPassword: process.env.ADMIN_PASSWORD || '',
   maxBytes: (Number(process.env.MAX_UPLOAD_MB) || 200) * 1024 * 1024,
+  // Used in social media previews. PUBLIC_URL is optional: without it the
+  // address is taken from the request (works behind Coolify's proxy).
+  siteName: process.env.SITE_NAME || 'pptx-web',
+  publicUrl: process.env.PUBLIC_URL || '',
 });
 
 await ready();

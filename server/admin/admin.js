@@ -8,6 +8,8 @@ const fileInput = $('file');
 const titleInput = $('title');
 const slugInput = $('slug');
 const replaceInput = $('replace');
+const descriptionInput = $('description');
+const coverInput = $('cover');
 const button = $('upload-button');
 const progress = $('progress');
 const message = $('message');
@@ -65,6 +67,7 @@ form.addEventListener('submit', (event) => {
     slug: slugInput.value,
     title: titleInput.value || file.name.replace(/\.pptx$/i, ''),
     name: file.name,
+    description: descriptionInput.value,
   });
   if (replaceInput.checked) params.set('replace', '1');
 
@@ -76,21 +79,33 @@ form.addEventListener('submit', (event) => {
   xhr.upload.onprogress = (e) => {
     if (e.lengthComputable) progress.value = e.loaded / e.total;
   };
-  xhr.onloadend = () => {
-    button.disabled = false;
-    progress.hidden = true;
+  xhr.onloadend = async () => {
     let body = {};
     try {
       body = JSON.parse(xhr.responseText);
     } catch {}
     if (xhr.status === 200 || xhr.status === 201) {
       const link = `${location.origin}/p/${body.slug}`;
-      showMessage(`Saved. Public link: ${link}`);
+      const cover = coverInput.files?.[0];
+      let coverError = '';
+      if (cover) {
+        showMessage('Uploading preview image…');
+        try {
+          await uploadCover(body.slug, cover);
+        } catch (error) {
+          coverError = ` But the preview image failed: ${error.message}`;
+        }
+      }
+      button.disabled = false;
+      progress.hidden = true;
+      showMessage(`Saved. Public link: ${link}.${coverError}`, Boolean(coverError));
       form.reset();
       slugTouched = false;
       updatePreview();
       loadList();
     } else {
+      button.disabled = false;
+      progress.hidden = true;
       showMessage(body.error || `Upload failed (HTTP ${xhr.status || 'network error'}).`, true);
     }
   };
@@ -115,6 +130,84 @@ async function api(path, options = {}) {
   if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
   return body;
 }
+
+async function uploadCover(slug, file) {
+  return api(`${API}/${encodeURIComponent(slug)}/cover`, {
+    method: 'PUT',
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    body: file,
+  });
+}
+
+const coverUrl = (item) => `${location.origin}/covers/${item.slug}?v=${item.cover?.version ?? 'default'}`;
+
+function coverInfo(item) {
+  if (!item.cover) return 'No preview image: a default picture is used.';
+  const size = item.cover.width ? ` (${item.cover.width} × ${item.cover.height})` : '';
+  const source = item.cover.source === 'custom' ? 'Your uploaded image' : 'Picture saved inside the .pptx';
+  const hint = item.cover.width && item.cover.width < 600 ? ' Small: upload a 1200 × 630 image for a big preview.' : '';
+  return `${source}${size}.${hint}`;
+}
+
+// ------------------------------------------------------------- edit dialog
+
+const dialog = $('edit-dialog');
+const editForm = $('edit-form');
+const editMessage = $('edit-message');
+let editing = null;
+
+function fillCover(item) {
+  $('edit-cover-preview').src = coverUrl(item);
+  $('edit-cover-info').textContent = coverInfo(item);
+  $('edit-cover-remove').hidden = item.cover?.source !== 'custom';
+}
+
+function openEdit(item) {
+  editing = item;
+  $('edit-title').value = item.title;
+  $('edit-slug').value = item.slug;
+  $('edit-description').value = item.description ?? '';
+  $('edit-cover').value = '';
+  editMessage.textContent = '';
+  fillCover(item);
+  dialog.showModal();
+}
+
+$('edit-cancel').addEventListener('click', () => dialog.close());
+
+$('edit-cover-remove').addEventListener('click', async () => {
+  try {
+    editing = await api(`${API}/${encodeURIComponent(editing.slug)}/cover`, { method: 'DELETE' });
+    fillCover(editing);
+    loadList();
+  } catch (error) {
+    editMessage.textContent = error.message;
+  }
+});
+
+editForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  editMessage.textContent = '';
+  $('edit-save').disabled = true;
+  try {
+    let item = await api(`${API}/${encodeURIComponent(editing.slug)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        title: $('edit-title').value,
+        slug: slugify($('edit-slug').value),
+        description: $('edit-description').value,
+      }),
+    });
+    const cover = $('edit-cover').files?.[0];
+    if (cover) item = await uploadCover(item.slug, cover);
+    dialog.close();
+    loadList();
+  } catch (error) {
+    editMessage.textContent = error.message;
+  } finally {
+    $('edit-save').disabled = false;
+  }
+});
 
 function cell(row, content) {
   const td = document.createElement('td');
@@ -149,6 +242,13 @@ async function loadList() {
   for (const item of items) {
     const row = document.createElement('tr');
     const link = `${location.origin}/p/${item.slug}`;
+    const img = document.createElement('img');
+    img.className = 'thumb';
+    img.loading = 'lazy';
+    img.alt = '';
+    img.src = coverUrl(item);
+    img.title = coverInfo(item);
+    cell(row, img);
     cell(row, item.title);
     const a = document.createElement('a');
     a.href = link;
@@ -169,21 +269,7 @@ async function loadList() {
       smallButton('Download', () => {
         location.href = `/files/${item.slug}?download=1`;
       }),
-      smallButton('Edit', async () => {
-        const title = prompt('Title', item.title);
-        if (title === null) return;
-        const slug = prompt('Slug (changing it breaks the old link!)', item.slug);
-        if (slug === null) return;
-        try {
-          await api(`${API}/${encodeURIComponent(item.slug)}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ title, slug: slugify(slug) }),
-          });
-          loadList();
-        } catch (error) {
-          alert(error.message);
-        }
-      }),
+      smallButton('Edit', () => openEdit(item)),
       smallButton(
         'Delete',
         async () => {

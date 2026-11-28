@@ -66,7 +66,7 @@ label { display: grid; gap: 6px; font-size: 0.92rem; color: var(--muted); }
 
 label.inline { display: flex; align-items: center; gap: 8px; }
 
-input[type='text'], input[type='file'] {
+input[type='text'], input[type='file'], textarea {
   font: inherit;
   padding: 8px 10px;
   border: 1px solid var(--line);
@@ -113,3 +113,48 @@ td.actions { white-space: nowrap; text-align: right; }
 td.actions button + button { margin-left: 6px; }
 
 code { font-size: 0.88em; }
+
+textarea { resize: vertical; }
+
+small { color: var(--muted); }
+
+td img.thumb {
+  width: 96px;
+  aspect-ratio: 1.91 / 1;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  display: block;
+}
+
+dialog {
+  width: min(640px, calc(100vw - 32px));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--text);
+  padding: 20px 24px;
+}
+
+dialog::backdrop { background: rgb(0 0 0 / 45%); }
+
+dialog h2 { margin-top: 0; font-size: 1.05rem; }
+
+.cover-edit { display: flex; gap: 16px; align-items: flex-start; }
+
+.cover-edit > div { display: grid; gap: 10px; flex: 1; }
+
+.cover-edit img {
+  width: 200px;
+  aspect-ratio: 1.91 / 1;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+
+.cover-edit p { margin: 0; font-size: 0.88rem; color: var(--muted); }
+
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+#edit-message:empty { display: none; }
+#edit-message { color: var(--danger); margin: 0; }
