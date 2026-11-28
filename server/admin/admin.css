@@ -172,3 +172,21 @@ fieldset p { margin: 0; font-size: 0.88rem; color: var(--muted); }
 .editing-actions { display: flex; gap: 8px; }
 
 [hidden] { display: none !important; }
+
+.page-covers { display: grid; grid-template-columns: 1.6fr 1fr; gap: 12px; align-items: start; }
+
+.page-cover { display: grid; gap: 6px; font-size: 0.85rem; }
+
+.page-cover strong { font-weight: 600; color: var(--muted); }
+
+.page-cover img { inline-size: 100%; border-radius: 8px; border: 1px solid var(--line); object-fit: cover; }
+
+.page-cover[data-variant='desktop'] img { aspect-ratio: 16 / 9; }
+
+.page-cover[data-variant='mobile'] img { aspect-ratio: 9 / 16; max-block-size: 220px; inline-size: auto; }
+
+.page-cover-empty { border: 1px dashed var(--line); border-radius: 8px; padding: 18px 8px; text-align: center; }
+
+.page-cover input[type='file'] { font-size: 0.8rem; padding: 6px; }
+
+dialog { max-block-size: calc(100dvh - 32px); overflow: auto; }

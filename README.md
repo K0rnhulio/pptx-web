@@ -240,6 +240,12 @@ they give you:
 - **Public links** at `/p/<slug>`: anyone with the link sees the presentation
   in the viewer, no login needed.
 - **Raw files** at `/files/<slug>` (add `?download=1` to download).
+- **Presentation mode** on `/p/<slug>`: the slides fill the whole screen,
+  without toolbars or thumbnails. On phones the first tap switches to real
+  fullscreen where the browser allows it (Android; iPhones don't support it
+  for web pages).
+- **Cover page** (optional): one wide image for desktop and one tall image for
+  phones. Scrolling or swiping zooms into the cover, and the slides appear.
 - **Social media previews**: every `/p/<slug>` page has its own title,
   description and preview image (Open Graph and Twitter Card tags), so links
   look good on WhatsApp, LinkedIn, Facebook, X, Slack and similar.
@@ -300,6 +306,18 @@ Social networks cache previews. After changing the image or text, use the
 [LinkedIn Post Inspector](https://www.linkedin.com/post-inspector/) to refresh
 the preview of a link that was already shared.
 
+### Cover pages
+
+In the admin panel (on upload, or later in **Edit**) you can add:
+
+- **Desktop / landscape** cover, for example 1920 × 1080.
+- **Mobile / portrait** cover, for example 1080 × 1920.
+
+Phones held upright get the mobile image, everything else the desktop image.
+If you upload only one, it is used everywhere. Max 10 MB each, JPG, PNG or
+WebP. Without a separate social media preview image, the desktop cover is also
+used as the link preview.
+
 ### Shared editing with ONLYOFFICE
 
 ONLYOFFICE Docs is a separate app that shows a PowerPoint-like editor in the
@@ -347,7 +365,7 @@ Then open <http://localhost:3000/admin> (user `admin`, password `secret`).
 ### Backups
 
 Everything lives in the `/data` volume: `presentations.json` (titles,
-descriptions and slugs), `files/<slug>.pptx` and `covers/<slug>.*`. Back up that volume, for example with
+descriptions and slugs), `files/<slug>.pptx`, `covers/<slug>.*` and `page-covers/<slug>-*`. Back up that volume, for example with
 Coolify's volume backup or by copying the folder on the host.
 
 ## Project structure
@@ -372,12 +390,14 @@ Coolify's volume backup or by copying the folder on the host.
 |   |-- meta.js           (social media tags, .pptx thumbnail, image checks)
 |   `-- public/og-default.png
 |-- src/
+|   |-- hosted.js         (presentation mode and cover page for /p/<slug>)
 |   |-- main.js
 |   |-- source.js
 |   |-- styles.css
 |   `-- url-state.js
 |-- test/
 |   |-- fixtures/chapter-1-v9.0.pptx
+|   |-- hosted.test.js
 |   |-- server.test.js
 |   |-- source.test.js
 |   `-- url-state.test.js

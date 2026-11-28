@@ -47,6 +47,11 @@ export function createApp(options = {}) {
   const dataDir = path.resolve(options.dataDir ?? '/data');
   const filesDir = path.join(dataDir, 'files');
   const coversDir = path.join(dataDir, 'covers');
+  // Full-screen cover pages shown before the slides: one wide image for
+  // desktop and one tall image for phones.
+  const pageCoversDir = path.join(dataDir, 'page-covers');
+  const PAGE_COVER_VARIANTS = ['desktop', 'mobile'];
+  const maxPageCoverBytes = 10 * 1024 * 1024;
   const publicDir = path.resolve(options.publicDir ?? path.join(HERE, 'public'));
   const siteName = options.siteName || 'pptx-web';
   const publicUrl = options.publicUrl ? String(options.publicUrl).replace(/\/+$/, '') : '';
@@ -72,6 +77,7 @@ export function createApp(options = {}) {
   async function ready() {
     await mkdir(filesDir, { recursive: true });
     await mkdir(coversDir, { recursive: true });
+    await mkdir(pageCoversDir, { recursive: true });
   }
 
   async function loadMeta() {
@@ -91,6 +97,27 @@ export function createApp(options = {}) {
 
   const fileFor = (slug) => path.join(filesDir, `${slug}.pptx`);
   const coverFor = (slug, ext) => path.join(coversDir, `${slug}.${ext}`);
+  const pageCoverFor = (slug, variant, ext) => path.join(pageCoversDir, `${slug}-${variant}.${ext}`);
+
+  async function removePageCovers(slug, entry) {
+    for (const [variant, cover] of Object.entries(entry.pageCovers ?? {})) {
+      await rm(pageCoverFor(slug, variant, cover.ext), { force: true });
+    }
+  }
+
+  async function renamePageCovers(slug, nextSlug, entry) {
+    for (const [variant, cover] of Object.entries(entry.pageCovers ?? {})) {
+      await rename(pageCoverFor(slug, variant, cover.ext), pageCoverFor(nextSlug, variant, cover.ext));
+    }
+  }
+
+  function pageCoverUrls(base, slug, entry) {
+    const urls = {};
+    for (const [variant, cover] of Object.entries(entry.pageCovers ?? {})) {
+      urls[variant] = `${base}/page-covers/${slug}/${variant}?v=${cover.version}`;
+    }
+    return urls;
+  }
 
   // ----------------------------------------------------------- cover images
   // Every presentation can have a preview picture for social media. By
@@ -288,6 +315,7 @@ export function createApp(options = {}) {
         originalName: String(url.searchParams.get('name') ?? '').slice(0, 200) || null,
         size,
         cover: existing?.cover ?? null,
+        pageCovers: existing?.pageCovers ?? {},
         editToken: existing?.editToken ?? null,
         docVersion: newDocVersion(),
         createdAt: existing?.createdAt ?? now,
@@ -317,6 +345,7 @@ export function createApp(options = {}) {
       if (nextSlug !== slug) {
         await rename(fileFor(slug), fileFor(nextSlug));
         if (entry.cover) await rename(coverFor(slug, entry.cover.ext), coverFor(nextSlug, entry.cover.ext));
+        await renamePageCovers(slug, nextSlug, entry);
         delete meta[slug];
       }
       meta[nextSlug] = entry;
@@ -335,6 +364,7 @@ export function createApp(options = {}) {
       await saveMeta(meta);
       await rm(fileFor(slug), { force: true });
       await removeCoverFile(slug, entry);
+      await removePageCovers(slug, entry);
       return { status: 200, body: { ok: true } };
     });
     return send(res, result.status, result.body);
@@ -376,6 +406,77 @@ export function createApp(options = {}) {
     return send(res, result.status, result.body);
   }
 
+  async function putPageCover(req, res, slug, variant) {
+    let buffer;
+    try {
+      buffer = await readBody(req, maxPageCoverBytes);
+    } catch {
+      return send(res, 413, { error: 'The image is larger than 10 MB.' }, { Connection: 'close' });
+    }
+    const type = detectImage(buffer);
+    if (!type) return send(res, 400, { error: 'Use a JPG, PNG or WebP image.' });
+    const result = await serial(async () => {
+      const meta = await loadMeta();
+      const entry = meta[slug];
+      if (!entry) return { status: 404, body: { error: 'Presentation not found.' } };
+      entry.pageCovers ??= {};
+      const old = entry.pageCovers[variant];
+      if (old) await rm(pageCoverFor(slug, variant, old.ext), { force: true });
+      await writeFile(pageCoverFor(slug, variant, type.ext), buffer);
+      const size = imageSize(buffer);
+      entry.pageCovers[variant] = {
+        ext: type.ext,
+        mime: type.mime,
+        width: size?.width ?? null,
+        height: size?.height ?? null,
+        version: Date.now().toString(36),
+      };
+      entry.updatedAt = new Date().toISOString();
+      await saveMeta(meta);
+      return { status: 200, body: { slug, ...entry } };
+    });
+    return send(res, result.status, result.body);
+  }
+
+  async function deletePageCover(res, slug, variant) {
+    const result = await serial(async () => {
+      const meta = await loadMeta();
+      const entry = meta[slug];
+      if (!entry) return { status: 404, body: { error: 'Presentation not found.' } };
+      const old = entry.pageCovers?.[variant];
+      if (old) {
+        await rm(pageCoverFor(slug, variant, old.ext), { force: true });
+        delete entry.pageCovers[variant];
+      }
+      entry.updatedAt = new Date().toISOString();
+      await saveMeta(meta);
+      return { status: 200, body: { slug, ...entry } };
+    });
+    return send(res, result.status, result.body);
+  }
+
+  async function servePageCover(req, res, slug, variant) {
+    const entry = SLUG_PATTERN.test(slug) ? (await loadMeta())[slug] : null;
+    const cover = entry?.pageCovers?.[variant];
+    if (!cover) return send(res, 404, 'Not found');
+    const filePath = pageCoverFor(slug, variant, cover.ext);
+    let info;
+    try {
+      info = await stat(filePath);
+    } catch {
+      return send(res, 404, 'Not found');
+    }
+    res.writeHead(200, {
+      'Content-Type': cover.mime,
+      'Content-Length': info.size,
+      // URLs carry ?v=<version>, so a long cache is safe.
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    if (req.method === 'HEAD') return res.end();
+    await pipeline(createReadStream(filePath), res);
+  }
+
   async function serveCover(req, res, slug) {
     const entry = SLUG_PATTERN.test(slug) ? (await loadMeta())[slug] : null;
     if (!entry?.cover) {
@@ -404,16 +505,25 @@ export function createApp(options = {}) {
   async function servePresentationPage(req, res, slug, entry) {
     const html = await readFile(path.join(distDir, 'index.html'), 'utf8');
     const base = baseUrl(req);
-    const cover = entry.cover;
+    // Social preview image: uploaded preview > desktop cover page >
+    // thumbnail inside the .pptx > default picture.
+    const desktop = entry.pageCovers?.desktop;
+    let image = { url: `${base}/og-default.png`, mime: 'image/png', width: 1200, height: 630 };
+    if (entry.cover?.source === 'custom' || (entry.cover && !desktop)) {
+      image = { url: `${base}/covers/${slug}?v=${entry.cover.version}`, ...entry.cover };
+    } else if (desktop) {
+      image = { url: `${base}/page-covers/${slug}/desktop?v=${desktop.version}`, ...desktop };
+    }
     const page = injectMetaTags(html, {
+      hosted: { slug, title: entry.title, covers: pageCoverUrls('', slug, entry) },
       siteName,
       title: entry.title,
       description: entry.description,
       url: `${base}/p/${slug}`,
-      image: cover ? `${base}/covers/${slug}?v=${cover.version}` : `${base}/og-default.png`,
-      imageType: cover ? cover.mime : 'image/png',
-      imageWidth: cover ? cover.width : 1200,
-      imageHeight: cover ? cover.height : 630,
+      image: image.url,
+      imageType: image.mime,
+      imageWidth: image.width,
+      imageHeight: image.height,
     });
     send(res, 200, page, { 'Content-Type': MIME_TYPES['.html'], 'Cache-Control': 'no-cache' });
   }
@@ -610,6 +720,15 @@ export function createApp(options = {}) {
     }
 
     if (url.pathname === '/admin/api/settings') return send(res, 200, { editing: editingEnabled });
+    const pageCoverMatch = /^\/admin\/api\/presentations\/([^/]+)\/page-cover\/(desktop|mobile)$/.exec(url.pathname);
+    if (pageCoverMatch) {
+      if (req.headers['x-pptx-admin'] !== '1') return send(res, 403, { error: 'Missing admin header.' });
+      const slug = decodeURIComponent(pageCoverMatch[1]);
+      if (!SLUG_PATTERN.test(slug)) return send(res, 404, { error: 'Presentation not found.' });
+      if (req.method === 'PUT') return putPageCover(req, res, slug, pageCoverMatch[2]);
+      if (req.method === 'DELETE') return deletePageCover(res, slug, pageCoverMatch[2]);
+      return send(res, 405, { error: 'Method not allowed.' });
+    }
     const apiMatch = /^\/admin\/api\/presentations(?:\/([^/]+)(?:(\/cover)|(\/edit-link))?)?$/.exec(url.pathname);
     if (apiMatch) {
       // Basic Auth is sent automatically by the browser, so block requests
@@ -667,6 +786,9 @@ export function createApp(options = {}) {
       if (!known) return send(res, 404, 'Presentation not found');
       return servePresentationPage(req, res, slug, known);
     }
+
+    const pageCoverPublic = /^\/page-covers\/([^/]+)\/(desktop|mobile)$/.exec(pathname);
+    if (pageCoverPublic) return servePageCover(req, res, decodeURIComponent(pageCoverPublic[1]), pageCoverPublic[2]);
 
     const coverMatch = /^\/covers\/([^/]+)$/.exec(pathname);
     if (coverMatch) return serveCover(req, res, decodeURIComponent(coverMatch[1]));

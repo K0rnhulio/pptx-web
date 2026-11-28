@@ -46,6 +46,18 @@
             <input id="cover" type="file" accept="image/jpeg,image/png,image/webp" />
             <small>Without one, the preview picture saved inside the .pptx is used.</small>
           </label>
+          <fieldset>
+            <legend>Cover page (optional, shown full screen before the slides)</legend>
+            <label>
+              Desktop / landscape, e.g. 1920 × 1080
+              <input id="page-cover-desktop" type="file" accept="image/jpeg,image/png,image/webp" />
+            </label>
+            <label>
+              Mobile / portrait, e.g. 1080 × 1920
+              <input id="page-cover-mobile" type="file" accept="image/jpeg,image/png,image/webp" />
+            </label>
+            <small>If you upload only one, it is used on all screens.</small>
+          </fieldset>
           <label class="inline">
             <input id="replace" type="checkbox" />
             Replace the file if this slug already exists (the link stays the same)
@@ -101,6 +113,26 @@
             <button id="edit-cover-remove" class="small danger" type="button">Remove custom image</button>
           </div>
         </div>
+        <fieldset>
+          <legend>Cover page (shown full screen before the slides)</legend>
+          <div class="page-covers">
+            <div class="page-cover" data-variant="desktop">
+              <strong>Desktop / landscape</strong>
+              <img alt="Desktop cover" hidden />
+              <p class="page-cover-empty">No image</p>
+              <input type="file" accept="image/jpeg,image/png,image/webp" aria-label="New desktop cover" />
+              <button class="small danger" type="button">Remove</button>
+            </div>
+            <div class="page-cover" data-variant="mobile">
+              <strong>Mobile / portrait</strong>
+              <img alt="Mobile cover" hidden />
+              <p class="page-cover-empty">No image</p>
+              <input type="file" accept="image/jpeg,image/png,image/webp" aria-label="New mobile cover" />
+              <button class="small danger" type="button">Remove</button>
+            </div>
+          </div>
+          <p>Best sizes: desktop 1920 × 1080, mobile 1080 × 1920. A new image is saved as soon as you pick it.</p>
+        </fieldset>
         <fieldset id="editing" hidden>
           <legend>Shared editing (ONLYOFFICE)</legend>
           <p id="editing-info"></p>
