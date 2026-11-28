@@ -60,6 +60,15 @@ export function createApp(options = {}) {
   const onlyofficeUrl = options.onlyofficeUrl ? String(options.onlyofficeUrl).replace(/\/+$/, '') : '';
   const onlyofficeSecret = options.onlyofficeSecret ?? '';
   const editingEnabled = Boolean(onlyofficeUrl && onlyofficeSecret);
+  // Optional address under which ONLYOFFICE reaches pptx-web directly, e.g.
+  // http://pptx-web:3000 inside docker-compose. Downloads and saves then skip
+  // the internet (and Cloudflare's upload limit).
+  const onlyofficeAppUrl = options.onlyofficeAppUrl ? String(options.onlyofficeAppUrl).replace(/\/+$/, '') : '';
+  // Optional address under which pptx-web reaches ONLYOFFICE directly, e.g.
+  // http://onlyoffice inside docker-compose, used to fetch saved files.
+  const onlyofficeInternalUrl = options.onlyofficeInternalUrl
+    ? String(options.onlyofficeInternalUrl).replace(/\/+$/, '')
+    : '';
   const metaFile = path.join(dataDir, 'presentations.json');
   const adminUser = options.adminUser ?? 'admin';
   const adminPassword = options.adminPassword ?? '';
@@ -152,8 +161,13 @@ export function createApp(options = {}) {
 
   function baseUrl(req) {
     if (publicUrl) return publicUrl;
-    // Coolify's proxy (Traefik/Caddy) tells us the public scheme and host.
-    const proto = String(req.headers['x-forwarded-proto'] ?? 'http').split(',')[0].trim();
+    // Coolify's proxy (Traefik/Caddy) tells us the public host. Behind a
+    // Cloudflare Tunnel the Coolify domain is http://, so trust Cloudflare's
+    // CF-Visitor header for the scheme the visitor really used.
+    let proto = String(req.headers['x-forwarded-proto'] ?? 'http').split(',')[0].trim();
+    try {
+      if (JSON.parse(String(req.headers['cf-visitor'] ?? '{}')).scheme === 'https') proto = 'https';
+    } catch {}
     const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? 'localhost').split(',')[0].trim();
     return `${proto === 'https' ? 'https' : 'http'}://${host}`;
   }
@@ -603,14 +617,14 @@ export function createApp(options = {}) {
         fileType: 'pptx',
         key: documentKey(slug, entry),
         title: `${entry.title}.pptx`,
-        url: `${base}/files/${slug}?v=${entry.docVersion ?? 'v0'}`,
+        url: `${onlyofficeAppUrl || base}/files/${slug}?v=${entry.docVersion ?? 'v0'}`,
         permissions: { edit: true, download: true, print: true, comment: true, chat: true },
       },
       documentType: 'slide',
       editorConfig: {
         mode: 'edit',
         lang,
-        callbackUrl: `${base}/onlyoffice/callback/${slug}`,
+        callbackUrl: `${onlyofficeAppUrl || base}/onlyoffice/callback/${slug}`,
         user: { id: userId, name },
         coEditing: { mode: 'fast', change: true },
         customization: {
@@ -666,9 +680,22 @@ export function createApp(options = {}) {
     } catch {
       return fail(400, 'invalid url');
     }
-    if (source.origin !== new URL(onlyofficeUrl).origin) return fail(400, 'url not on ONLYOFFICE server');
+    const allowedOrigins = [onlyofficeUrl, onlyofficeInternalUrl].filter(Boolean).map((value) => new URL(value).origin);
+    if (!allowedOrigins.includes(source.origin)) return fail(400, 'url not on ONLYOFFICE server');
+    // Inside docker-compose, fetch the saved file directly from the container.
+    if (onlyofficeInternalUrl && source.origin === new URL(onlyofficeUrl).origin) {
+      const internal = new URL(onlyofficeInternalUrl);
+      source.protocol = internal.protocol;
+      source.hostname = internal.hostname;
+      source.port = internal.port;
+    }
 
-    const response = await fetch(source, { redirect: 'error' });
+    let response;
+    try {
+      response = await fetch(source, { redirect: 'error' });
+    } catch (error) {
+      return fail(502, `download failed (${error.cause?.code ?? error.message})`);
+    }
     if (!response.ok || !response.body) return fail(502, `download failed (${response.status})`);
     const temp = path.join(filesDir, `.save-${randomUUID()}`);
     let size = 0;

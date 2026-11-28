@@ -287,3 +287,35 @@ test('cover pages for desktop and mobile', async (t) => {
   await request('/admin/api/presentations/launch-2', { method: 'DELETE', headers: ADMIN });
   assert.equal((await request('/page-covers/launch-2/desktop')).status, 404);
 });
+
+test('ONLYOFFICE inside docker-compose: internal addresses for download and save', async (t) => {
+  const http = await import('node:http');
+  const { signJwt } = await import('../server/jwt.js');
+  const secret = 'oo-secret';
+  const edited = Buffer.concat([PPTX, Buffer.from('saved internally')]);
+  const fake = http.createServer((req, res) => res.end(edited));
+  await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
+  t.after(() => fake.close());
+
+  const request = await start(t, {
+    onlyofficeUrl: 'https://office.example.com',
+    onlyofficeSecret: secret,
+    onlyofficeAppUrl: 'http://pptx-web:3000',
+    onlyofficeInternalUrl: `http://127.0.0.1:${fake.address().port}`,
+  });
+  await upload(request, 'slug=deck');
+  const { editToken } = await (await request('/admin/api/presentations/deck/edit-link', { method: 'POST', headers: ADMIN })).json();
+  const config = await (await request(`/edit/${editToken}/config`, { headers: { 'CF-Visitor': '{"scheme":"https"}', 'X-Forwarded-Proto': 'http', 'X-Forwarded-Host': 'slides.example.com' } })).json();
+  assert.match(config.document.url, /^http:\/\/pptx-web:3000\/files\/deck\?v=/);
+  assert.equal(config.editorConfig.callbackUrl, 'http://pptx-web:3000/onlyoffice/callback/deck');
+  // The "back to presentation" link is still the public https address.
+  assert.equal(config.editorConfig.customization.goback.url, 'https://slides.example.com/p/deck');
+
+  // ONLYOFFICE reports its public URL; pptx-web fetches from the container instead.
+  const saved = await request('/onlyoffice/callback/deck', {
+    method: 'POST',
+    body: JSON.stringify({ token: signJwt({ key: config.document.key, status: 2, url: 'https://office.example.com/cache/files/x/output.pptx?md5=1' }, secret) }),
+  });
+  assert.deepEqual(await saved.json(), { error: 0 });
+  assert.deepEqual(Buffer.from(await (await request('/files/deck')).arrayBuffer()), edited);
+});
