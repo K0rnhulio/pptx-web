@@ -15,3 +15,15 @@ export function createViewerUrl(pageUrl, presentationUrl) {
   result.search = `${existingQuery ? `${existingQuery}&` : ''}url=${encodedPresentationUrl}`;
   return result;
 }
+
+// Hosted presentations live at /p/<slug>. The slug rules match the server.
+const SLUG_PATH = /\/p\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/?$/;
+
+export function slugFromPath(pathname) {
+  const match = SLUG_PATH.exec(String(pathname ?? ''));
+  return match ? match[1] : null;
+}
+
+export function hostedFileUrl(slug) {
+  return `/files/${encodeURIComponent(slug)}`;
+}

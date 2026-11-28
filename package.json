@@ -3,10 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "A fast, browser-only PowerPoint viewer.",
+  "description": "A fast PowerPoint viewer with an optional self-hosted server and admin panel.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:server": "VITE_BASE=/ vite build",
+    "start": "node server/index.js",
     "preview": "vite preview",
     "test": "node --test",
     "test:remote": "node --test integration/remote-source.mjs"
@@ -16,5 +18,8 @@
   },
   "devDependencies": {
     "vite": "^8.0.16"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

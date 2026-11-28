@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="data:," />
+    <title>pptx-web admin</title>
+    <link rel="stylesheet" href="/admin/admin.css" />
+  </head>
+  <body>
+    <header>
+      <h1>pptx-web admin</h1>
+      <a href="/" target="_blank" rel="noopener">Open viewer</a>
+    </header>
+
+    <main>
+      <section class="card">
+        <h2>Upload a presentation</h2>
+        <form id="upload-form">
+          <label>
+            File (.pptx)
+            <input id="file" type="file" accept=".pptx" required />
+          </label>
+          <label>
+            Title
+            <input id="title" type="text" maxlength="200" placeholder="Quarterly review" />
+          </label>
+          <label>
+            <span>Slug, your public link will be <code><span class="origin"></span>/p/<b id="slug-preview">…</b></code></span>
+            <input
+              id="slug"
+              type="text"
+              required
+              maxlength="64"
+              pattern="[a-z0-9](?:[a-z0-9\-]{0,62}[a-z0-9])?"
+              placeholder="quarterly-review"
+              autocomplete="off" />
+          </label>
+          <label class="inline">
+            <input id="replace" type="checkbox" />
+            Replace the file if this slug already exists (the link stays the same)
+          </label>
+          <button id="upload-button" type="submit">Upload</button>
+          <progress id="progress" max="1" value="0" hidden></progress>
+          <p id="message" role="status"></p>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2>Presentations</h2>
+        <p id="empty" hidden>Nothing uploaded yet.</p>
+        <table id="table" hidden>
+          <thead>
+            <tr>
+              <th>Title</th>
+              <th>Link</th>
+              <th>Size</th>
+              <th>Updated</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </section>
+    </main>
+
+    <script type="module" src="/admin/admin.js"></script>
+  </body>
+</html>

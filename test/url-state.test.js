@@ -31,3 +31,13 @@ test('removes a stale presentation URL for local files', () => {
 
   assert.equal(result.href, 'https://costineest.github.io/pptx-web/?theme=dark#viewer');
 });
+
+test('reads a hosted presentation slug from the path', async () => {
+  const { slugFromPath, hostedFileUrl } = await import('../src/url-state.js');
+  assert.equal(slugFromPath('/p/quarterly-review'), 'quarterly-review');
+  assert.equal(slugFromPath('/p/quarterly-review/'), 'quarterly-review');
+  assert.equal(slugFromPath('/'), null);
+  assert.equal(slugFromPath('/p/Bad_Slug'), null);
+  assert.equal(slugFromPath('/p/-leading'), null);
+  assert.equal(hostedFileUrl('deck-1'), '/files/deck-1');
+});

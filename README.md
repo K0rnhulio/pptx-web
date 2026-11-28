@@ -23,6 +23,7 @@ a fallback when browser CORS prevents access.
 - [Tests](#tests)
 - [Remote URLs and sharing](#remote-urls-and-sharing)
 - [GitHub Pages deployment](#github-pages-deployment)
+- [Self-hosting with Coolify](#self-hosting-with-coolify-admin-panel-and-public-links)
 - [Project structure](#project-structure)
 - [Known limitations](#known-limitations)
 - [License](#license)
@@ -228,18 +229,85 @@ The workflow needs only the standard Pages permissions declared in the file.
 No repository secret is required. The Cloudflare Worker is deployed and managed
 separately from this Pages workflow.
 
+## Self-hosting with Coolify (admin panel and public links)
+
+Besides the GitHub Pages viewer, this repository contains a small Node.js
+server ([`server/`](./server)) and a [`Dockerfile`](./Dockerfile). Together
+they give you:
+
+- **Admin panel** at `/admin`: upload a `.pptx`, choose a title and a slug,
+  replace a file later (the link stays the same), rename, download or delete.
+- **Public links** at `/p/<slug>`: anyone with the link sees the presentation
+  in the viewer, no login needed.
+- **Raw files** at `/files/<slug>` (add `?download=1` to download).
+- Files are stored in `/data` inside the container, so they survive restarts
+  and redeploys as long as `/data` is a persistent volume.
+
+### Deploy on Coolify
+
+1. In Coolify, open your project and choose **+ New > Public Repository** (or
+   **Private Repository (with GitHub App)** if the repository is private).
+   Paste the repository URL and pick the branch.
+2. Set **Build Pack** to **Dockerfile**. Coolify finds the `Dockerfile` in the
+   repository root.
+3. Under **Network**, set **Ports Exposes** to `3000`.
+4. Under **Domains**, enter the address you want, for example
+   `https://slides.example.com`. Point a DNS `A` record for that name at your
+   server (or at your Cloudflare Tunnel). Coolify creates the HTTPS
+   certificate automatically.
+5. Under **Environment Variables**, add:
+
+   | Name | Value | Notes |
+   | --- | --- | --- |
+   | `ADMIN_PASSWORD` | a long random password | Required. Without it `/admin` stays disabled. |
+   | `ADMIN_USER` | `admin` | Optional, default `admin`. |
+   | `MAX_UPLOAD_MB` | `200` | Optional upload limit in MB. |
+
+6. Under **Persistent Storage**, click **+ Add** and create a **Volume** with
+   name `pptx-data` and destination path `/data`. **Do this before the first
+   upload**, otherwise files are lost when the container is redeployed.
+7. Click **Deploy**. When it is green, open `https://slides.example.com/admin`,
+   log in with `ADMIN_USER` / `ADMIN_PASSWORD`, and upload your first file.
+
+If you use Cloudflare in front of Coolify, note that the free Cloudflare plan
+limits a single upload to 100 MB. Larger decks must be uploaded through a
+domain that does not go through the Cloudflare proxy, or `MAX_UPLOAD_MB`
+should be kept below 100.
+
+### Run the server locally
+
+```bash
+npm install
+npm run build:server            # builds the viewer for the server (base path /)
+ADMIN_PASSWORD=secret DATA_DIR=./data npm start
+```
+
+Then open <http://localhost:3000/admin> (user `admin`, password `secret`).
+
+### Backups
+
+Everything lives in the `/data` volume: `presentations.json` (titles and
+slugs) and `files/<slug>.pptx`. Back up that volume, for example with
+Coolify's volume backup or by copying the folder on the host.
+
 ## Project structure
 
 ```text
 .
 |-- .github/workflows/deploy-pages.yml
+|-- .dockerignore
 |-- .gitignore
+|-- Dockerfile
 |-- LICENSE
 |-- README.md
 |-- index.html
 |-- integration/remote-source.mjs
 |-- package-lock.json
 |-- package.json
+|-- server/
+|   |-- admin/            (admin panel: index.html, admin.js, admin.css)
+|   |-- app.js            (routes, uploads, storage)
+|   `-- index.js          (entry point, reads environment variables)
 |-- src/
 |   |-- main.js
 |   |-- source.js
@@ -247,6 +315,7 @@ separately from this Pages workflow.
 |   `-- url-state.js
 |-- test/
 |   |-- fixtures/chapter-1-v9.0.pptx
+|   |-- server.test.js
 |   |-- source.test.js
 |   `-- url-state.test.js
 `-- vite.config.js
