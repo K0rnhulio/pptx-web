@@ -10,7 +10,8 @@ services:
     restart: unless-stopped
     environment:
       ADMIN_USER: ${ADMIN_USER:-admin}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD}
+      # Set ADMIN_PASSWORD in Coolify. Without it the admin panel stays off.
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       SITE_NAME: ${SITE_NAME:-pptx-web}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-200}
       # Public addresses, e.g. https://slides.candora.dev and https://office.candora.dev
