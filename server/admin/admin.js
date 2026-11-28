@@ -96,6 +96,16 @@ form.addEventListener('submit', (event) => {
           coverError = ` But the preview image failed: ${error.message}`;
         }
       }
+      for (const variant of ['desktop', 'mobile']) {
+        const image = $(`page-cover-${variant}`).files?.[0];
+        if (!image) continue;
+        showMessage(`Uploading ${variant} cover page…`);
+        try {
+          await uploadPageCover(body.slug, variant, image);
+        } catch (error) {
+          coverError += ` The ${variant} cover page failed: ${error.message}`;
+        }
+      }
       button.disabled = false;
       progress.hidden = true;
       showMessage(`Saved. Public link: ${link}.${coverError}`, Boolean(coverError));
@@ -133,6 +143,14 @@ async function api(path, options = {}) {
 
 async function uploadCover(slug, file) {
   return api(`${API}/${encodeURIComponent(slug)}/cover`, {
+    method: 'PUT',
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    body: file,
+  });
+}
+
+async function uploadPageCover(slug, variant, file) {
+  return api(`${API}/${encodeURIComponent(slug)}/page-cover/${variant}`, {
     method: 'PUT',
     headers: { 'Content-Type': file.type || 'application/octet-stream' },
     body: file,
@@ -206,6 +224,44 @@ $('editing-copy').addEventListener('click', async (event) => {
   setTimeout(() => (event.target.textContent = 'Copy'), 1500);
 });
 
+function fillPageCovers(item) {
+  for (const slot of document.querySelectorAll('.page-cover')) {
+    const variant = slot.dataset.variant;
+    const cover = item.pageCovers?.[variant];
+    const img = slot.querySelector('img');
+    img.hidden = !cover;
+    if (cover) img.src = `${location.origin}/page-covers/${item.slug}/${variant}?v=${cover.version}`;
+    slot.querySelector('.page-cover-empty').hidden = Boolean(cover);
+    slot.querySelector('button').hidden = !cover;
+    slot.querySelector('input').value = '';
+  }
+}
+
+for (const slot of document.querySelectorAll('.page-cover')) {
+  const variant = slot.dataset.variant;
+  slot.querySelector('input').addEventListener('change', async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    editMessage.textContent = '';
+    try {
+      editing = await uploadPageCover(editing.slug, variant, file);
+      fillPageCovers(editing);
+      loadList();
+    } catch (error) {
+      editMessage.textContent = error.message;
+    }
+  });
+  slot.querySelector('button').addEventListener('click', async () => {
+    try {
+      editing = await api(`${API}/${encodeURIComponent(editing.slug)}/page-cover/${variant}`, { method: 'DELETE' });
+      fillPageCovers(editing);
+      loadList();
+    } catch (error) {
+      editMessage.textContent = error.message;
+    }
+  });
+}
+
 function openEdit(item) {
   editing = item;
   $('edit-title').value = item.title;
@@ -215,6 +271,7 @@ function openEdit(item) {
   editMessage.textContent = '';
   fillCover(item);
   fillEditing(item);
+  fillPageCovers(item);
   dialog.showModal();
 }
 

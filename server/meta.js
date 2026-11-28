@@ -150,10 +150,20 @@ export function injectMetaTags(html, meta) {
     ['name', 'twitter:description', description],
     ['name', 'twitter:image', meta.image],
   ];
+  // Settings for the viewer (cover page images etc.), read by src/hosted.js.
+  // "<" is escaped so the JSON can never close the script tag.
+  const hostedJson = meta.hosted ? JSON.stringify(meta.hosted).replaceAll('<', '\\u003c') : '';
+  const preloads = Object.entries(meta.hosted?.covers ?? {}).map(([variant, href]) => {
+    const media = variant === 'mobile' ? '(orientation: portrait)' : '(orientation: landscape)';
+    const single = Object.keys(meta.hosted.covers).length === 1;
+    return `<link rel="preload" as="image" href="${escapeHtml(href)}"${single ? '' : ` media="${media}"`} />`;
+  });
   const block = [
     `<title>${escapeHtml(title)}</title>`,
     `<link rel="canonical" href="${escapeHtml(meta.url)}" />`,
     ...tags.map(([attr, key, value]) => `<meta ${attr}="${key}" content="${escapeHtml(value)}" />`),
+    ...preloads,
+    ...(hostedJson ? [`<script id="pptx-hosted" type="application/json">${hostedJson}</script>`] : []),
   ].join('\n    ');
 
   return html

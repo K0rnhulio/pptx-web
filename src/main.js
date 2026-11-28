@@ -1,6 +1,7 @@
 import './styles.css';
 
 import { fetchPresentation, formatBytes, readLocalPresentation } from './source.js';
+import { readHostedSettings, setupHosted } from './hosted.js';
 import { createViewerUrl, hostedFileUrl, slugFromPath } from './url-state.js';
 
 const DOCUMENT_LIST_OPTIONS = {
@@ -65,6 +66,15 @@ let searchIndex = -1;
 let dragDepth = 0;
 let pointerStart = null;
 const hostedSlug = slugFromPath(location.pathname);
+// Hosted links (/p/<slug>) open in full-screen presentation mode.
+const hosted = hostedSlug
+  ? setupHosted({
+      app: elements.app,
+      stage: elements.stage,
+      settings: readHostedSettings(),
+      toggleFullscreen: () => toggleFullscreen(),
+    })
+  : null;
 
 wireEvents();
 setViewerEnabled(false);
@@ -215,8 +225,10 @@ async function renderPresentation(source, controller) {
   elements.zoomValue.value = `${viewer.zoomPercent}%`;
   setViewerEnabled(true);
   updateCurrentSlide(viewer.currentSlideIndex);
-  createThumbnails();
+  // Hosted links hide the thumbnail sidebar, so skip building thumbnails.
+  if (!hosted) createThumbnails();
   updateCurrentSlide(viewer.currentSlideIndex);
+  hosted?.afterRender();
   syncViewerUrl(source);
   finishOperation(controller);
   setStatus(`${source.name} - ${viewer.slideCount} slide${viewer.slideCount === 1 ? '' : 's'}`);
@@ -379,6 +391,7 @@ function updateCurrentSlide(index) {
   elements.slideNumber.value = String(current + 1);
   elements.previousButton.disabled = current <= 0;
   elements.nextButton.disabled = current >= count - 1;
+  hosted?.updateCounter(current, count);
 
   for (const button of elements.thumbnailList.querySelectorAll('.thumbnail-button')) {
     const active = Number(button.dataset.index) === current;
@@ -502,7 +515,8 @@ function toggleSidebar() {
 async function toggleFullscreen() {
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
-    else await elements.stage.requestFullscreen();
+    // Hosted links put the whole page (cover included) in fullscreen.
+    else await (hosted ? elements.app : elements.stage).requestFullscreen();
   } catch (error) {
     showError(error instanceof Error ? error.message : 'Fullscreen is not available.');
   }
@@ -527,6 +541,12 @@ function handleKeyboard(event) {
     return;
   }
   if (!viewer || typing || elements.urlDialog.open) return;
+
+  if (hosted?.isOnCover() && ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(event.key)) {
+    event.preventDefault();
+    hosted.showSlides();
+    return;
+  }
 
   if (['ArrowRight', 'PageDown', ' '].includes(event.key)) {
     event.preventDefault();

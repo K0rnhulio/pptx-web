@@ -247,3 +247,43 @@ test('editing is off without ONLYOFFICE settings', async (t) => {
   assert.equal((await request('/admin/api/presentations/x/edit-link', { method: 'POST', headers: ADMIN })).status, 400);
   assert.equal((await request('/onlyoffice/callback/x', { method: 'POST', body: '{}' })).status, 404);
 });
+
+test('cover pages for desktop and mobile', async (t) => {
+  const request = await start(t, { publicUrl: 'https://slides.example.com' });
+  await upload(request, 'slug=launch&title=Launch%20%3C2026%3E');
+  const put = (variant, body) =>
+    request(`/admin/api/presentations/launch/page-cover/${variant}`, { method: 'PUT', headers: ADMIN, body });
+
+  assert.equal((await put('desktop', Buffer.from('nope'))).status, 400);
+  assert.equal((await put('tablet', PNG)).status, 405);
+  assert.equal((await request('/admin/api/presentations/launch/page-cover/desktop', { method: 'PUT', headers: AUTH, body: PNG })).status, 403);
+  const saved = await (await put('desktop', PNG)).json();
+  assert.equal(saved.pageCovers.desktop.width, 1200);
+
+  const page = await (await request('/p/launch')).text();
+  const json = JSON.parse(/<script id="pptx-hosted" type="application\/json">(.*?)<\/script>/.exec(page)[1]);
+  assert.equal(json.title, 'Launch <2026>');
+  assert.match(json.covers.desktop, /^\/page-covers\/launch\/desktop\?v=/);
+  assert.equal(json.covers.mobile, undefined);
+  assert.ok(!page.includes('Launch <2026></script'), 'title must not break out of the script tag');
+  // Without a custom social image, the desktop cover is used for link previews.
+  assert.match(page, /og:image" content="https:\/\/slides\.example\.com\/page-covers\/launch\/desktop\?v=/);
+  assert.match(page, /<link rel="preload" as="image" href="\/page-covers\/launch\/desktop/);
+
+  const image = await request(json.covers.desktop);
+  assert.equal(image.headers.get('content-type'), 'image/png');
+
+  await put('mobile', PNG);
+  await request('/admin/api/presentations/launch', {
+    method: 'PATCH',
+    headers: { ...ADMIN, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ slug: 'launch-2' }),
+  });
+  assert.equal((await request('/page-covers/launch-2/mobile')).status, 200);
+  assert.equal((await request('/page-covers/launch/mobile')).status, 404);
+
+  const removed = await (await request('/admin/api/presentations/launch-2/page-cover/mobile', { method: 'DELETE', headers: ADMIN })).json();
+  assert.deepEqual(Object.keys(removed.pageCovers), ['desktop']);
+  await request('/admin/api/presentations/launch-2', { method: 'DELETE', headers: ADMIN });
+  assert.equal((await request('/page-covers/launch-2/desktop')).status, 404);
+});
